@@ -15,7 +15,7 @@ const TAU = Math.PI * 2, RIM = 2500, APEX = 2400;
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const col = (hex) => new THREE.Color(hex);
 
-// chemistry: [plain, snow, caldera, sage, ghost blue, sky, dark] + lemon far plain, ochre, seam glow, hull
+// mineral palette: [plain, snow, caldera, sage, ghost blue, sky, dark] + lemon far plain, ochre, seam glow, hull
 const CHEM = [
   { name: 'custard', pal: ['#F2D24B', '#E9EFE6', '#D9502B', '#9DB89A', '#6FB4FF', '#0A0C1A', '#1A1410'], lemon: '#F4E27A', ochre: '#D9A03A', seam: '#FF8A2A', hull: '#9DB89A', crust: '#E8B93A' },
   { name: 'lime', pal: ['#E4EDB0', '#F1F4EC', '#3FA98C', '#A9B8C8', '#7FC0FF', '#080B18', '#12161A'], lemon: '#F0F3D2', ochre: '#B9CC7A', seam: '#B06CFF', hull: '#D8C6A0', crust: '#D5E08A' },

@@ -29,6 +29,13 @@ export function poolOf(e) {
 // true when that pool is the favourites
 export const heartsOnly = (e, pool) => e.settings.order === 'hearts' && !!e.hearts && pool.length >= 3 && pool.every((d) => e.hearts.has(d.id));
 
+const _regMap = new WeakMap();
+function indexOf(defs) {
+  let m = _regMap.get(defs);
+  if (!m || m.size !== defs.length) { m = new Map(); for (const d of defs) m.set(d.id, d); _regMap.set(defs, m); }
+  return m;
+}
+
 // the picker's memory of a world it has handed out, however it was chosen
 function note(e, def) { e.lastId = def.id; e.recent.push(def.id); if (e.recent.length > 24) e.recent.shift(); }
 
@@ -68,8 +75,8 @@ export function pickNext(e) {
     // prefer a world that contrasts with the one on screen: another kind of place, another light. In the opening run the
     // whole bag is weighed, not its last five, and a kind of place this sitting has not shown yet counts for most: the
     // first worlds anyone sees should lie as far apart as the collection does
-    const cur = e.cur?.def, run = n <= RUN && !(byWhen && !allNew);
-    const shown = run ? new Set(e.recent.map((id) => e.registry.find((w) => w.id === id)?.category)) : null;
+    const cur = e.cur?.def, run = n <= RUN && !(byWhen && !allNew), byId = run ? indexOf(e.registry) : null;
+    const shown = run ? new Set(e.recent.map((id) => byId.get(id)?.category)) : null;
     if (!run) cand = cand.slice(-5);
     let best = -1;
     for (const d of cand) {
@@ -94,9 +101,9 @@ export function tourNext(e) {
   const t = e.opts && e.opts.tour; if (!Array.isArray(t)) return null;
   // the tour world handed out last never came on screen (a setting changed and the waiting world was rebuilt): the same one again
   // (by id throughout: the def of a world on screen is the engine's own copy of its registry entry, with the module's fields added)
-  const on = e.cur?.def.id;
+  const on = e.cur?.def.id, byId = indexOf(e.registry);
   let def = e.tourDef && e.tourDef.id !== on ? e.tourDef : null;
-  while (!def && t.length) { const id = t.shift(), d = e.registry.find((w) => w.id === id); if (d && d.id !== on) def = d; }
+  while (!def && t.length) { const id = t.shift(), d = byId.get(id); if (d && d.id !== on) def = d; }
   e.tourDef = def;
   if (!def) return null;
   // it leaves its tier's bag as a picked world would, and so does the world on screen (the page opened on it, no bag dealt
@@ -122,7 +129,7 @@ export function tourNext(e) {
 export function seriesNext(e) {
   const cur = e.cur?.def, end = () => { e.series = null; return null; };
   if (!cur || !cur.next || cur.next === cur.id) return end();
-  const id = cur.next, def = e.registry.find((w) => w.id === id), pool = poolOf(e);
+  const id = cur.next, def = indexOf(e.registry).get(id), pool = poolOf(e);
   if (!def || (e.seriesFailed && e.seriesFailed.has(id)) || (e.settings.calmOnly && !def.calm) || heartsOnly(e, pool)) return end();
   let s = e.series; const last = s ? s.run[s.run.length - 1] : null;
   // the successor handed out last never came on screen (a setting changed and the waiting world was rebuilt): the same one again
@@ -153,8 +160,8 @@ export function lastUnseen(e, def) {
 // journey the calm ones, or any calm world when no opener is calm) this viewer has not seen; when every opener has been
 // seen, the best band among the worlds not seen; when everything has been seen, the openers seen longest ago.
 export function firstWorld(e, defs, rand = Math.random) {
-  const any = (l) => l[Math.floor(rand() * l.length)], pool = poolOf(e);
-  const t = e.opts && e.opts.tour; if (Array.isArray(t)) for (const id of t) { const d = defs.find((w) => w.id === id); if (d) return d; }
+  const any = (l) => l[Math.floor(rand() * l.length)], pool = poolOf(e), byId = indexOf(defs);
+  const t = e.opts && e.opts.tour; if (Array.isArray(t)) for (const id of t) { const d = byId.get(id); if (d) return d; }
   if (heartsOnly(e, pool)) return any(pool);
   const calm = e.settings.calmOnly ? defs.filter((d) => d.calm && !d.member) : [];
   const openers = calm.length ? (calm.some((d) => d.opener) ? calm.filter((d) => d.opener) : calm) : defs.filter((d) => d.opener);

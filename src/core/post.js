@@ -78,13 +78,14 @@ const GuardShader = {
     // Bit tests as well as isnan(): a shader compiler that assumes no value is ever not-a-number may drop
     // comparisons, but cannot drop these. True for not-a-number, infinity and anything beyond +-60000.
     bool badf(float x){ return isnan(x) || isinf(x) || (floatBitsToUint(x) & 0x7fffffffu) > 0x476a6000u; }
-    vec4 clean(vec2 uv){
-      vec3 c = textureLod(tDiffuse, uv, 0.).rgb;
-      bool bad = badf(c.r) || badf(c.g) || badf(c.b);
-      return bad ? vec4(0.) : vec4(clamp(c, -400., 400.), 1.);
+    vec4 cleanRGB(vec3 rgb){
+      bool bad = badf(rgb.r) || badf(rgb.g) || badf(rgb.b);
+      return bad ? vec4(0.) : vec4(clamp(rgb, -400., 400.), 1.);
     }
+    vec4 clean(vec2 uv){ return cleanRGB(textureLod(tDiffuse, uv, 0.).rgb); }
     void main(){
-      vec4 c = clean(vUv);
+      vec4 raw = textureLod(tDiffuse, vUv, 0.);
+      vec4 c = cleanRGB(raw.rgb);
       if (c.a < .5) {
         // fill the hole with what surrounds it: look further out (1, 3, 9 ... 243 pixels) until something valid is found
         float r = 1.; vec2 d = uTexel * .7, e = vec2(uTexel.x, -uTexel.y) * .7;
@@ -96,7 +97,7 @@ const GuardShader = {
         }
         c.rgb = c.a > .5 ? c.rgb / c.a : vec3(0.);
       }
-      float a = textureLod(tDiffuse, vUv, 0.).a;   // the bloom pass weighs each pixel by this, so it must pass through unchanged
+      float a = raw.a;   // the bloom pass weighs each pixel by this, so it must pass through unchanged
       gl_FragColor = vec4(c.rgb, badf(a) ? 1. : clamp(a, 0., 1.));
     }`,
 };
@@ -104,6 +105,7 @@ const GuardShader = {
 export class Post {
   constructor(renderer, w, h, pixelRatio, samples = 4, type = THREE.HalfFloatType) {
     this.renderer = renderer;
+    this.hasFloat = type === THREE.HalfFloatType;
     const rt = new THREE.WebGLRenderTarget(w * pixelRatio, h * pixelRatio, { type, samples });
     this.composer = new EffectComposer(renderer, rt);
     this.composer.setPixelRatio(pixelRatio);
@@ -126,7 +128,7 @@ export class Post {
     this.composer.addPass(this.bloom);
     this.composer.addPass(this.final);
     this.guard.uniforms.uTexel.value.set(1 / Math.max(1, w * pixelRatio), 1 / Math.max(1, h * pixelRatio));
-    if (type !== THREE.HalfFloatType) this.bloom.enabled = false;   // the glow pass needs float buffers
+    if (!this.hasFloat) this.bloom.enabled = false;   // the glow pass needs float buffers
   }
   // Has every pass's shader program made before the first frame needs it, without holding the page up: the passes
   // that draw into buffers are compiled with a buffer set and the last one for the screen (a program is specific to
@@ -136,7 +138,7 @@ export class Post {
     const one = (mat, toScreen) => { if (!mat) return; r.setRenderTarget(toScreen ? null : buffer); try { jobs.push(r.compileAsync(new THREE.Mesh(quad, mat), camera)); } catch (e) { /* made on first use instead */ } };
     try {
       one(this.guard.material, false);
-      if (b.enabled) { one(b.materialHighPassFilter, false); for (const m of b.separableBlurMaterials || []) one(m, false); one(b.compositeMaterial, false); one(b.blendMaterial, false); }
+      if (this.hasFloat) { one(b.materialHighPassFilter, false); for (const m of b.separableBlurMaterials || []) one(m, false); one(b.compositeMaterial, false); one(b.blendMaterial, false); }
       one(this.final.material, false); one(this.final.material, true);
     } finally { r.setRenderTarget(null); }
     return Promise.allSettled(jobs);
@@ -154,7 +156,10 @@ export class Post {
   }
   render(scene, camera, p, time, fade = 1) {
     this.renderPass.scene = scene; this.renderPass.camera = camera;
-    this.bloom.strength = p.bloomStrength; this.bloom.radius = p.bloomRadius; this.bloom.threshold = p.bloomThreshold;
+    this.bloom.enabled = this.hasFloat && p.bloomStrength > 0.001;
+    if (this.bloom.enabled) {
+      this.bloom.strength = p.bloomStrength; this.bloom.radius = p.bloomRadius; this.bloom.threshold = p.bloomThreshold;
+    }
     const u = this.final.uniforms;
     u.uExposure.value = p.exposure; u.uSaturation.value = p.saturation; u.uContrast.value = p.contrast;
     u.uTint.value.copy(p.tint); u.uShadowTint.value.copy(p.shadowTint);

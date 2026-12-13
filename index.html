@@ -94,7 +94,7 @@ try {
     const now = (await r.json()).files || {}, KEY = 'portals.files';
     let was = null; try { was = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
     // (nothing remembered: the scripts that have changed since the first release, in case this browser kept them from before this check existed)
-    const hot = /^src\/(main\.js|extras\.js|gun\/|core\/|ui\/)/;
+    const hot = /^src\/(main\.js|extras\.js|gun\/|core\/|ui\/|companions\/|pkm\/)/;
     const stale = Object.keys(now).filter((f) => (was ? was[f] !== now[f] : hot.test(f)));
     if (stale.length) await Promise.race([Promise.all(stale.map((f) => fetch('./' + f, { cache: 'reload' }).then((x) => x.arrayBuffer()).catch(() => {}))), new Promise((done) => setTimeout(done, 8000))]);
     try { localStorage.setItem(KEY, JSON.stringify(now)); } catch (e) {}

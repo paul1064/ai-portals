@@ -3,57 +3,14 @@
 // ('portals.pkm.save') if present; otherwise picks a starter/biome-matched creature from SPECIES.
 // Two draw calls total: one face-culled merged voxel mesh + one elemental sparkle trail.
 import * as THREE from 'three';
-import { SPECIES, KINDS, byId } from '../pkm/data.js';
 import { creature } from '../pkm/sprites.js';
+import { hasPkmSave, pickPkmCompanion } from '../pkm/bridge.js';
 
-const SAVE_KEY = 'portals.pkm.save';
+export { hasPkmSave };
 const TAU = Math.PI * 2;
 const Y = new THREE.Vector3(0, 1, 0);
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const mix = (a, b, t) => a + (b - a) * t;
-
-let teamIdx = 0;
-
-export function hasPkmSave() {
-  try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return false;
-    const d = JSON.parse(raw);
-    return !!(d && d.v === 1 && Array.isArray(d.team) && d.team.length && byId[d.team[0]?.sp]);
-  } catch (e) { return false; }
-}
-
-function pickCreature(rng, world) {
-  try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (raw) {
-      const d = JSON.parse(raw);
-      if (d && d.v === 1 && Array.isArray(d.team) && d.team.length) {
-        const valid = d.team.filter((c) => c && byId[c.sp]);
-        if (valid.length) {
-          const entry = valid[teamIdx++ % valid.length];
-          return { sp: byId[entry.sp], level: entry.lv || 5, fromSave: true };
-        }
-      }
-    }
-  } catch (e) { /* private mode or no save */ }
-
-  // No 2D save yet: pick a creature that fits the world's vibe, or one of the iconic starters.
-  const cat = world?.category || '';
-  const media = world?.media || [];
-  let pref = null;
-  if (media.includes('underwater') || cat === 'oceans') pref = 'welle';
-  else if (cat === 'bizarre' || cat === 'alien') pref = 'schatten';
-  else if (cat === 'skies') pref = 'wind';
-  else if (cat === 'wilderness' || cat === 'prehistoric') pref = 'spross';
-  else if (cat === 'cities' || cat === 'interiors') pref = 'funke';
-  if (pref && rng.chance(0.65)) {
-    const pool = SPECIES.filter((s) => s.kind === pref);
-    if (pool.length) return { sp: rng.pick(pool), level: 5, fromSave: false };
-  }
-  const starters = SPECIES.filter((s) => s.starter);
-  return { sp: rng.pick(starters.length ? starters : SPECIES), level: 5, fromSave: false };
-}
 
 // Extrudes the 16x16 (or 24x24) 2D sprite canvas into a single face-culled 3D voxel BufferGeometry
 // with sRGB->linear vertex colours. Thin, chunky silhouette (depth = 2 voxels, slightly thicker in the core).
@@ -115,9 +72,9 @@ export default {
   id: 'pkm-creature',
   name: '2D-Kreatur',
   build(ctx) {
-    const picked = pickCreature(ctx.rng, ctx.world);
+    const picked = pickPkmCompanion(ctx.rng, ctx.world);
     const sp = picked.sp;
-    const K = KINDS[sp.kind] || KINDS.normal;
+    const K = picked.kind;
 
     const group = new THREE.Group();
     group.name = 'pkm-companion:' + sp.id;

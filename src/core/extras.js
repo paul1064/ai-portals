@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import * as core from '../kit/core.js';
 import { RIDES, COMPANIONS } from '../extras.js';
+import { hasPkmSave } from '../pkm/bridge.js';
 
 const { clamp, smoothstep, makeRng, makeNoise, hashSeed } = core;
 const Y = new THREE.Vector3(0, 1, 0);
@@ -68,11 +69,7 @@ export class Extras {
     if (!ok.length) return null;
     // If the player has a 2D creature team saved from ?pkm=1, bring their creature along automatically!
     const pkmDef = ok.find((d) => d.id === 'pkm-creature');
-    if (pkmDef && !this.e.opts.freeze) {
-      let hasSave = false;
-      try { const raw = localStorage.getItem('portals.pkm.save'); hasSave = !!(raw && raw.includes('"team"')); } catch (e) {}
-      if (hasSave) return pkmDef;
-    }
+    if (pkmDef && !this.e.opts.freeze && hasPkmSave()) return pkmDef;
     const prev = ok.find((d) => d.id === prevId);
     if (prev && rng.chance(0.5)) return prev;
     if (!rng.chance(Math.min(0.45, 0.12 * ok.length))) return null;

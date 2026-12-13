@@ -768,7 +768,7 @@ export class Engine {
     // and into a slower world no more than the doorway's pace (frame(): the next world's opening pace, or DOOR_FLOOR of this cruise)
     if (this.boost) { const vA = (A.path.length / A.duration) * this.settings.speed; this.speed = Math.min(this.speed, vA * (A.pace ? A.pace(1) : 1), Math.max((B.path.length / B.duration) * this.settings.speed * (B.pace ? B.pace(0) : 1), DOOR_FLOOR * vA)); }
     this.cur = B; this.next = this.after || null; this.after = null; this.count++; this.blend = 0; this.reveal = 0; this.boost = 0; this.arrived = 0;
-    A.view.set(null); A.shown = null; B.ctx.through = false;
+    A.view.set(null); A.shown = null; A.dual = null; B.ctx.through = false;
     const ts = performance.now();
     // out of the antechamber the journey begins: world 1 (count went from 0 to 1 above) is entered as a first world is, from
     // nowhere, and the frame-rate governor starts its count here (it was not fed in the antechamber, see frame())
@@ -1398,6 +1398,11 @@ export class Engine {
   requeue() {
     const A = this.cur, n = this.next;
     if (!A || this.opts.single || (n && n.ready && A.path.length - A.dist < 12)) return false;
+    if (A.dual) {
+      A.dual.portalR.group.visible = false;
+      A.path = A.dual.pathL; A.exit = A.dual.exitL; A.exitInv = A.dual.exitInvL;
+      A.dual = null;
+    }
     this._dropAfter();
     this.next = null; if (n && n.ready) this._dispose(n);
     if (n) { this.recent.pop(); this.lastId = A.def.id; }

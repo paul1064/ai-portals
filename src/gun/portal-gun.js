@@ -487,7 +487,7 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
     const status = noteOn ? note : ante ? 'KALIBRIERE' : dl ? 'DOPPEL-PORTAL' : lockedMode(m) ? 'GESPERRT' : over >= maxPower() ? (up.charge >= 3 ? '\u00DCBERLADEN' : 'VOLL') : over > 0 ? 'LADE AUF' : charge < 1 ? 'LADE' : !ready ? 'SUCHE ZIEL' : 'BEREIT';
     const code = n && n.def && !ante ? dimCode(n.def.id) : '··-···', name = ready && n.def ? String(n.def.name || '').toUpperCase() : '';
     const dlSig = dl ? dl.pick + ':' + (dl.worldL?.def?.name || '') + ':' + (dl.worldR?.def?.name || '') : '';
-    const pkmSig = pkm ? pkm.name : '';
+    const pkmSig = pkm ? pkm.name + ':' + (pkm.level || 5) : '';
     const bars = engine.mobile ? Math.round(charge * 4) * 3 : Math.round(charge * 12), sig = [mode, status, code, name, bars, dlSig, pkmSig, status === 'SUCHE ZIEL' || status === 'KALIBRIERE' ? blink : 0].join('|');
     if (sig === dispKey) return; dispKey = sig;
     if (!MODEL) {   // no screen to draw on: the same words at the upper right
@@ -505,7 +505,7 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
         hud.append(b, document.createElement('br'), i); if (name) { const n2 = document.createElement('i'); n2.textContent = name.length > 34 ? name.slice(0, 32).trimEnd() + '\u2026' : name; hud.append(document.createElement('br'), n2); }
       }
       if (pkm && !ante) {
-        const cEl = document.createElement('i'); cEl.textContent = '\u2726 ' + pkm.name.toUpperCase() + ' \u00B7 MAGNET+';
+        const cEl = document.createElement('i'); cEl.textContent = '\u2726 ' + pkm.name.toUpperCase() + (pkm.fromSave ? ' ST' + pkm.level : '') + ' \u00B7 MAGNET+';
         cEl.style.color = pkm.color || '#ffd56a';
         hud.append(document.createElement('br'), cEl);
       }

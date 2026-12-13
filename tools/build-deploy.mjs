@@ -13,8 +13,8 @@ const args = process.argv.slice(2);
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
 const reg = fs.readFileSync(path.join(root, 'src/worlds/index.js'), 'utf8');
 const worldFiles = [...reg.matchAll(/import\('\.\/([^']+)'\)/g)].map((m) => m[1]);
-// follow static and dynamic relative imports from main.js and every shipped world
-const seen = new Set(), queue = ['src/main.js', ...worldFiles.map((f) => 'src/worlds/' + f)], bare = new Set();
+// follow static and dynamic relative imports from main.js, 2D mode (pkm/game.js) and every shipped world
+const seen = new Set(), queue = ['src/main.js', 'src/pkm/game.js', ...worldFiles.map((f) => 'src/worlds/' + f)], bare = new Set();
 while (queue.length) {
   const rel = queue.pop(); if (seen.has(rel)) continue; seen.add(rel);
   const src = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -41,8 +41,9 @@ for (const rel of [...seen, ...vseen]) {
 }
 fs.mkdirSync(path.join(out, 'src/ui'), { recursive: true });
 fs.copyFileSync(path.join(root, 'src/ui/ui.css'), path.join(out, 'src/ui/ui.css'));
-// home-screen install: the manifest and its icons
+// home-screen install: the manifest and its icons; plus version.json and SEO files when present
 fs.copyFileSync(path.join(root, 'manifest.webmanifest'), path.join(out, 'manifest.webmanifest'));
+for (const extra of ['version.json', 'robots.txt', 'sitemap.xml']) if (fs.existsSync(path.join(root, extra))) fs.copyFileSync(path.join(root, extra), path.join(out, extra));
 fs.cpSync(path.join(root, 'icons'), path.join(out, 'icons'), { recursive: true });
 // the notices of the open-source work the site builds on (shipped files are minified with their comments stripped)
 if (fs.existsSync(path.join(root, 'THIRD-PARTY-NOTICES.txt'))) fs.copyFileSync(path.join(root, 'THIRD-PARTY-NOTICES.txt'), path.join(out, 'THIRD-PARTY-NOTICES.txt')); else console.warn('THIRD-PARTY-NOTICES.txt is missing: the package ships no notices');

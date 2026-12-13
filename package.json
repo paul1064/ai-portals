@@ -2,11 +2,13 @@
   "name": "ai-portals",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Portals: an endless, hands-off flight through hundreds of generated worlds, each one reached through a portal in the last.",
   "homepage": "https://portals-endless-worlds.netlify.app",
   "license": "CC-BY-NC-SA-4.0",
   "scripts": {
     "start": "node tools/serve.mjs",
+    "test": "node --test tools/core.test.mjs",
     "stamp": "node tools/stamp.mjs",
     "build": "node tools/build-deploy.mjs",
     "preview": "node tools/serve.mjs dist 8001"
