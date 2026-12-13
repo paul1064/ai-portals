@@ -123,9 +123,9 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
   const showHand = (cx) => { hand.style.left = Math.max(70, Math.min(window.innerWidth - 70, cx)) + 'px'; hand.classList.remove('go'); void hand.offsetWidth; hand.classList.add('go'); };
   document.body.append(flash, cross, stamp, pad, chip); if (!MODEL) document.body.append(hand, hud); document.body.classList.add('gun');
 
-  // INLINE: no canvas and no context of the gun's own. The engine calls draw() at the end of each of its frames (engine.overlay)
+  // INLINE: no second canvas and no second WebGL context. The engine calls draw() at the end of each of its frames (engine.overlay)
   // and the gun's scene goes over the finished picture: one context, one layer on the screen, nothing to blend.
-  const INLINE = engine.opts.gunInline != null ? !!engine.opts.gunInline : !!engine.mobile;
+  const INLINE = engine.opts.gunInline != null ? !!engine.opts.gunInline : true;
   let renderer;
   if (INLINE) { renderer = engine.renderer; canvas.remove(); }
   else {
@@ -145,6 +145,7 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
 
   // ---------- light: a small studio, mirrored in the metal, and the world's own key ----------
   const makeEnv = () => {
+    if (!MODEL) return;
     const env = new THREE.Scene(), box = (w, h, x, y, z, c, k) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k), side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); env.add(m); };
     env.add(new THREE.Mesh(new THREE.SphereGeometry(30, 24, 12), new THREE.MeshBasicMaterial({ color: 0x3a4150, side: THREE.BackSide })));
     box(16, 10, -9, 11, 5, '#eaf2ff', 14); box(7, 14, 12, 3, 4, '#fff1dc', 8); box(22, 5, 0, 6, -14, '#9fd0ff', 5); box(14, 14, 0, -12, 0, '#6a7080', 1.6); box(4, 4, -6, -2, 12, '#ffffff', 10); box(24, 2, 0, 1, 15, '#cfe0ff', 7); box(6, 16, -14, 0, -3, '#dfe8ff', 6);
@@ -481,13 +482,33 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
   function drawDisplay(now) {
     const m = MODES[mode], A = engine.cur, n = engine.next, ante = !A || A.def.antechamber, ready = !!(n && n.ready);
     const noteOn = now < noteUntil, blink = Math.floor(now / 320) % 2;
-    const status = noteOn ? note : ante ? 'KALIBRIERE' : lockedMode(m) ? 'GESPERRT' : over >= maxPower() ? (up.charge >= 3 ? '\u00DCBERLADEN' : 'VOLL') : over > 0 ? 'LADE AUF' : charge < 1 ? 'LADE' : !ready ? 'SUCHE ZIEL' : 'BEREIT';
+    const dl = A && A.dual ? A.dual : null;
+    const pkm = engine.extras.comp && engine.extras.comp.def.id === 'pkm-creature' ? engine.extras.comp.inst.creature : null;
+    const status = noteOn ? note : ante ? 'KALIBRIERE' : dl ? 'DOPPEL-PORTAL' : lockedMode(m) ? 'GESPERRT' : over >= maxPower() ? (up.charge >= 3 ? '\u00DCBERLADEN' : 'VOLL') : over > 0 ? 'LADE AUF' : charge < 1 ? 'LADE' : !ready ? 'SUCHE ZIEL' : 'BEREIT';
     const code = n && n.def && !ante ? dimCode(n.def.id) : '··-···', name = ready && n.def ? String(n.def.name || '').toUpperCase() : '';
-    const bars = engine.mobile ? Math.round(charge * 4) * 3 : Math.round(charge * 12), sig = [mode, status, code, name, bars, status === 'SUCHE ZIEL' || status === 'KALIBRIERE' ? blink : 0].join('|');
+    const dlSig = dl ? dl.pick + ':' + (dl.worldL?.def?.name || '') + ':' + (dl.worldR?.def?.name || '') : '';
+    const pkmSig = pkm ? pkm.name : '';
+    const bars = engine.mobile ? Math.round(charge * 4) * 3 : Math.round(charge * 12), sig = [mode, status, code, name, bars, dlSig, pkmSig, status === 'SUCHE ZIEL' || status === 'KALIBRIERE' ? blink : 0].join('|');
     if (sig === dispKey) return; dispKey = sig;
     if (!MODEL) {   // no screen to draw on: the same words at the upper right
-      hud.replaceChildren(); const b = document.createElement('b'); b.textContent = m.name; const i = document.createElement('i'); i.textContent = status + (ante ? '' : ' \u00B7 ' + code);
-      hud.append(b, document.createElement('br'), i); if (name) { const n2 = document.createElement('i'); n2.textContent = name.length > 34 ? name.slice(0, 32).trimEnd() + '\u2026' : name; hud.append(document.createElement('br'), n2); }
+      hud.replaceChildren();
+      if (dl) {
+        const b = document.createElement('b'); b.textContent = 'DOPPEL-PORTAL (SCHAUEN ZUM W\u00C4HLEN)';
+        const lName = String(dl.worldL?.def?.name || 'LINKS').toUpperCase().slice(0, 22);
+        const rName = String(dl.worldR?.def?.name || 'RECHTS').toUpperCase().slice(0, 22);
+        const rowL = document.createElement(dl.pick === 0 ? 'b' : 'i'); rowL.textContent = (dl.pick === 0 ? '\u25C0 ' : '  ') + lName;
+        const rowR = document.createElement(dl.pick === 1 ? 'b' : 'i'); rowR.textContent = rName + (dl.pick === 1 ? ' \u25B6' : '  ');
+        rowR.style.color = dl.pick === 1 ? '#ff8be8' : '';
+        hud.append(b, document.createElement('br'), rowL, document.createTextNode('  \u00B7  '), rowR);
+      } else {
+        const b = document.createElement('b'); b.textContent = m.name; const i = document.createElement('i'); i.textContent = status + (ante ? '' : ' \u00B7 ' + code);
+        hud.append(b, document.createElement('br'), i); if (name) { const n2 = document.createElement('i'); n2.textContent = name.length > 34 ? name.slice(0, 32).trimEnd() + '\u2026' : name; hud.append(document.createElement('br'), n2); }
+      }
+      if (pkm && !ante) {
+        const cEl = document.createElement('i'); cEl.textContent = '\u2726 ' + pkm.name.toUpperCase() + ' \u00B7 MAGNET+';
+        cEl.style.color = pkm.color || '#ffd56a';
+        hud.append(document.createElement('br'), cEl);
+      }
       return;
     }
     const g = dg, W = 512, H = 340, c = m.color, mono = 'ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace';
@@ -519,23 +540,29 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
   };
   const blocked = () => { const ab = $('about'); return shopOpen || document.body.classList.contains('atlas-open') || (!!ab && !ab.hidden) || !$('veil').classList.contains('gone'); };   // (the About stays in the page once opened, hidden: only an open one counts)
   const _v = new THREE.Vector3(), _w = new THREE.Vector3();
-  function fire(cx, cy, push, power = 0) {
+  function fire(cx, cy, push, power = 0, forceDual = false) {
     if (blocked() || raise < 0.6) return;
     const A = engine.cur;
     if (!A || A.def.antechamber) { say('KALIBRIERE', 1200); dry(); return; }
     if (engine.settings.paused) { say('PAUSE', 1000); dry(); return; }
     if (charge < 1) { dry(); return; }
     if (push && cells < 1) { say('KEIN KERN', 1400); dry(); if (!cellTip) { cellTip = true; toast('Der Push braucht einen Energiekern: flieg in die goldenen Kerne neben der Route', 4600); } return; }
-    const res = engine.shoot((cx / window.innerWidth) * 2 - 1, -(cy / window.innerHeight) * 2 + 1, MODES[mode].color, !!push, push ? 0 : power);
+    const nx = (cx / window.innerWidth) * 2 - 1, ny = -(cy / window.innerHeight) * 2 + 1;
+    const wantDual = !push && (forceDual || power >= 0.45) && engine.canShootDual();
+    const res = wantDual
+      ? engine.shootDual(nx, ny, MODES[mode].color, '#ff4fd8', Math.max(power, 0.5))
+      : engine.shoot(nx, ny, MODES[mode].color, !!push, push ? 0 : power);
     if (res && push) setCells(cells - 1);
     if (!res) { say('ZU NAH', 1200); dry(); return; }
     charge = 0; recoilV += (FLASH ? 8 : 5.2) + 7 * power; heat = 1; sloshV += 9; lastShotWorld = A; rift = null; if (FLASH) shake = Math.max(shake, 0.45 + 0.9 * power);
     // (a push: the bolt goes to where the white hole is struck, a short way off; the portal, at the far end of the throw, opens by itself)
-    shot = { t: 0, delay: res.push ? 0.09 : res.delay, point: res.push ? res.origin : res.point, exit: res.point, radius: res.radius, push: res.push, landed: false, from: MODEL ? body.localToWorld(_v.copy(MUZZLE)).clone() : _v.set((cx / window.innerWidth) * 2 - 1, -0.5, 0.5).unproject(cam).sub(cam.position).setLength(0.5).add(cam.position).clone(), hist: [] };
+    shot = { t: 0, delay: res.push ? 0.09 : res.delay, point: res.push ? res.origin : res.point, exit: res.point, radius: res.radius, push: res.push, landed: false, from: MODEL ? body.localToWorld(_v.copy(MUZZLE)).clone() : _v.set(nx, -0.5, 0.5).unproject(cam).sub(cam.position).setLength(0.5).add(cam.position).clone(), hist: [] };
     if (!MODEL) showHand(cx);
     cross.classList.add('kick'); requestAnimationFrame(() => requestAnimationFrame(() => cross.classList.remove('kick')));
-    pull = 1; buzz(res.push ? [40, 30, 90] : Math.round(14 + 40 * power));
-    if (res.push) { boom(); say('PUSH', 900); recoilV += 5; } else { bang(res.delay, power); if (power > 0.3) say(power >= maxPower() ? 'VOLLE LADUNG' : 'AUFGELADEN', 900); }
+    pull = 1; buzz(res.push ? [40, 30, 90] : res.dual ? [20, 25, 45] : Math.round(14 + 40 * power));
+    if (res.push) { boom(); say('PUSH', 900); recoilV += 5; }
+    else if (res.dual) { bang(res.delay, Math.max(power, 0.7)); say('DOPPEL-PORTAL', 1400); }
+    else { bang(res.delay, power); if (power > 0.3) say(power >= maxPower() ? 'VOLLE LADUNG' : 'AUFGELADEN', 900); }
   }
   const canLock = !!view.requestPointerLock;
   // A finger: a short tap shoots where it lands, a drag turns the view with it (the picture follows the finger). The first
@@ -628,6 +655,7 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
     const c = e.code;
     // X held and let go is the charged shot too (a touchpad's tap cannot be held)
     if (c === 'KeyZ') { if (on && !e.repeat) slowMo(); return; }   // slow motion: five seconds for one core
+    if (c === 'KeyR') { if (on && !e.repeat) { if (!engine.canShootDual()) { say('2. WELT L\u00C4DT', 1100); dry(); } else fire(window.innerWidth / 2, window.innerHeight / 2, false, 0.6, true); } return; }
     if (c === 'KeyX') { if (on) { if (!e.repeat && !mHold) mHold = performance.now(); } else if (mHold) { const pw = powerOf(mHold); mHold = 0; fire(window.innerWidth / 2, window.innerHeight / 2, false, pw); } return; }
     if (c === 'KeyS') keys.brake = on; else if (c === 'KeyW') keys.push = on;
     else if (c === 'ShiftLeft' || c === 'ShiftRight') keys.hyper = on;
@@ -885,18 +913,21 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
     // the cores: set out when a world is new, caught when flown into (the last metres they come to meet the viewer), drawn where they stand
     if (live && A !== coreWorld) { coreWorld = A; spawnCores(A); if (!coreTipAt) coreTipAt = now + 9000; }
     if (coreTipAt > 0 && now > coreTipAt && live) { coreTipAt = -1; toast('Goldene Kerne neben der Route: kurz anschauen, dann fliegst du von selbst hin', 5200); }
-    let cand = null, candA = 9; _cs.set(0, 0, -1).applyQuaternion(ec.quaternion); _cu.set(0, 0, -1).applyQuaternion(engine.camQuat); const turnedBy = Math.hypot(Math.atan2(Math.sin(look.yaw + (look.gy || 0)), Math.cos(look.yaw + (look.gy || 0))), look.pitch + (look.gp || 0));   // how far the viewer has turned the view themselves
+    let cand = null, candA = 9, anyCore = false; _cs.set(0, 0, -1).applyQuaternion(ec.quaternion); _cu.set(0, 0, -1).applyQuaternion(engine.camQuat); const turnedBy = Math.hypot(Math.atan2(Math.sin(look.yaw + (look.gy || 0)), Math.cos(look.yaw + (look.gy || 0))), look.pitch + (look.gp || 0));   // how far the viewer has turned the view themselves
+    const pkmBoost = engine.extras.comp && engine.extras.comp.def.id === 'pkm-creature' ? 1.35 : 1;
     for (const c of cores) {
       c.halo.material.opacity = c.heart.material.opacity = c.rg.material.opacity = 0;
       if (!c.on && c.gone <= 0) continue;
       if (!A || A !== coreWorld) { c.on = false; c.gone = 0; continue; }
       let dist = _w.copy(c.pos).sub(ec.position).length();
-      if (c.on && !lock && steer.own === 1 && dist > 1 && dist < Math.min(250, c.rho / 0.045)) { const aV = Math.acos(Math.min(1, _w.dot(_cs) / dist)); if (aV < Math.max(0.03, c.pick * 1.2 / dist) && aV < candA) { cand = c; candA = aV; } }   // (the view is the viewer's own: the middle of the picture has to be on the core itself)
-      else if (c.on && !lock && turnedBy > 0.02 && dist > 1 && dist < 320) { const aV = Math.acos(Math.min(1, _w.dot(_cs) / dist)), aG = Math.acos(Math.min(1, _w.dot(_cu) / dist)); if (aV < Math.min(0.22, Math.max(0.1, c.pick * 3 / dist)) && aV < aG - 0.015 && aV < candA) { cand = c; candA = aV; } }   // (within some six degrees of the middle of the picture, and nearer to it than the flight's own view had it: the viewer turned toward it)
-      if (c.on && dt > 0 && !engine.settings.paused) { if (dist < c.pick * 2.1) { c.pos.lerp(ec.position, 1 - Math.exp(-dt * 6)); dist = _w.copy(c.pos).sub(ec.position).length(); } if (dist < c.pick) caught(c); }
+      const pickR = c.pick * pkmBoost;
+      if (c.on && !lock && steer.own === 1 && dist > 1 && dist < Math.min(250, c.rho / 0.045)) { const aV = Math.acos(Math.min(1, _w.dot(_cs) / dist)); if (aV < Math.max(0.03, pickR * 1.2 / dist) && aV < candA) { cand = c; candA = aV; } }   // (the view is the viewer's own: the middle of the picture has to be on the core itself)
+      else if (c.on && !lock && turnedBy > 0.02 && dist > 1 && dist < 320) { const aV = Math.acos(Math.min(1, _w.dot(_cs) / dist)), aG = Math.acos(Math.min(1, _w.dot(_cu) / dist)); if (aV < Math.min(0.22, Math.max(0.1, pickR * 3 / dist)) && aV < aG - 0.015 && aV < candA) { cand = c; candA = aV; } }   // (within some six degrees of the middle of the picture, and nearer to it than the flight's own view had it: the viewer turned toward it)
+      if (c.on && dt > 0 && !engine.settings.paused) { if (dist < pickR * 2.1) { c.pos.lerp(ec.position, 1 - Math.exp(-dt * 6)); dist = _w.copy(c.pos).sub(ec.position).length(); } if (dist < pickR) caught(c); }
       if (c.gone > 0 && !c.on) c.gone -= dt;
       if (level === 0 && !INLINE) continue;
       _v.copy(c.pos).project(ec); if (_v.z >= 1 || dist < 0.05) continue;
+      anyCore = true;
       const dd = Math.min(dist, 300), g = c.on ? 0 : 1 - Math.max(0, c.gone) / 0.4, al = (c.on ? THREE.MathUtils.clamp(1.5 - dist / 260, 0.3, 1) : 1 - g) * raise;
       _v.set(_v.x, _v.y, 0.5).unproject(cam).sub(cam.position).normalize().multiplyScalar(dd);
       const sz = Math.min(Math.max(c.pick * 0.55 * dd / Math.max(dist, 1e-3), dd * 0.011), dd * 0.05) * (1 + 0.14 * Math.sin(t * 4 + c.ph)) * (1 + 3 * g);
@@ -927,7 +958,9 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
         }
       }
     }
-    if (INLINE || level > 0 || shot || blast || (frameNo++ & 1) === 0) { drawDisplay(now); draw(); }   // (level 0: every other frame, but every frame while a bolt flies)
+    drawDisplay(now);
+    const needDraw = MODEL || shot || blast || rift || anyCore || (streaks && streaks.visible);
+    if (INLINE ? needDraw : (level > 0 || needDraw || (frameNo++ & 1) === 0)) draw();
   }
   if (INLINE) {
     // the gun's materials are made ready before the first frame that shows it, as the engine does for its worlds

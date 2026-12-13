@@ -109,6 +109,8 @@ export class Engine {
     this.samples = this._samplesFor(this.tier);
     this.post = new Post(renderer, this.w, this.h, this.pr, this.samples, this.rtType);
     this.portalRT = this._makePortalRT();
+    this.portalLowRT = this._makeLowPortalRT();
+    this.portalRT2 = this._makeLowPortalRT();
     this._blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); this._blank.needsUpdate = true;
     // a 16-pixel buffer of the same kind as the ones worlds are drawn into: programs are compiled for it and a new
     // world's first draws go into it (see _prepare)
@@ -119,6 +121,12 @@ export class Engine {
     this.camQuat = new THREE.Quaternion(); this.camInit = false; this.arrived = Infinity;   // seconds flown since the last crossing (_swap)
     this.time = 0; this.speed = 0; this.blend = 0; this.reveal = 0; this.fade = 0;
     this.cur = null; this.next = null; this.after = null; this.count = 0; this._waiters = []; this._trash = []; this._slice = -1e9;
+    this._wake = null;
+    if (typeof MessageChannel !== 'undefined') {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => { const q = this._wakeQ; this._wakeQ = null; if (!q) return; for (const r of q) { this._slice = performance.now(); r(); } };
+      this._wake = (ws) => { this._wakeQ = this._wakeQ ? this._wakeQ.concat(ws) : ws; ch.port2.postMessage(0); };
+    }
     this.session = opts.seed ?? Math.floor(Math.random() * 1e9);
     this.pickRng = makeRng(hashSeed('pick:' + this.session));
     this.bags = [[], [], []]; this.visits = {}; this.lastId = null; this.recent = []; this.boost = 0;
@@ -142,6 +150,11 @@ export class Engine {
     const rt = new THREE.WebGLRenderTarget(Math.floor(this.w * this.pr), Math.floor(this.h * this.pr), { type: this.rtType, samples: this.samples });
     rt.scissorTest = true; return rt;
   }
+  _makeLowPortalRT() {
+    // Half-resolution, non-MSAA render target for distant/small portals and the secondary Doppel-Portal view.
+    const rt = new THREE.WebGLRenderTarget(Math.max(2, Math.floor(this.w * this.pr * 0.5)), Math.max(2, Math.floor(this.h * this.pr * 0.5)), { type: this.rtType, samples: 0 });
+    rt.scissorTest = true; return rt;
+  }
   // A feed world's next world is drawn into a buffer of that world's own, feedScale times the size of the picture
   // (its size follows the picture's when it is next drawn into), until the opening takes up more of the frame than
   // that: from then on into the full-size buffer every opening uses, so the crossing is never out of a coarse picture.
@@ -151,7 +164,7 @@ export class Engine {
     if (rt.width !== w || rt.height !== h) rt.setSize(w, h);
     if (rt.samples !== this.samples) { rt.samples = this.samples; rt.dispose(); }
   }
-  _own(tex) { return tex === this.portalRT.texture || tex === this._blank; }   // textures of the engine's that a world's materials may hold
+  _own(tex) { return tex === this.portalRT.texture || tex === this.portalLowRT.texture || tex === this.portalRT2.texture || tex === this._blank; }   // textures of the engine's that a world's materials may hold
   // antialiasing: phones go without below 'high' (their dense screens hide the stair-steps, and antialiased float
   // buffers are where phone graphics drivers most often fail)
   _samplesFor(tier) { return this.fixedSamples ?? (this.mobile && (tier === 'low' || tier === 'medium') ? 0 : TIERS[tier].samples); }
@@ -169,7 +182,10 @@ export class Engine {
     if (w !== this.w || h !== this.h) { const frac = this.pr / this.maxPR; this.w = w; this.h = h; this._limits(); this.pr = clamp(this.maxPR * frac, this.minPR, this.maxPR); }
     this.renderer.setPixelRatio(this.pr); this.renderer.setSize(w, h, false);
     this.post.setSize(w, h, this.pr);
-    this.portalRT.setSize(Math.floor(w * this.pr), Math.floor(h * this.pr));
+    const pw = Math.floor(w * this.pr), ph = Math.floor(h * this.pr);
+    this.portalRT.setSize(pw, ph);
+    this.portalLowRT.setSize(Math.max(2, Math.floor(pw * 0.5)), Math.max(2, Math.floor(ph * 0.5)));
+    this.portalRT2.setSize(Math.max(2, Math.floor(pw * 0.5)), Math.max(2, Math.floor(ph * 0.5)));
     this.camera.aspect = this.portalCam.aspect = w / h;
   }
   // Hands the page back until the next frame has been drawn. Asked for again within a few milliseconds of the last
@@ -285,10 +301,13 @@ export class Engine {
       try { if (W.feedRT) this.renderer.initRenderTarget(W.feedRT); this.renderer.initRenderTarget(this.portalRT); this.renderer.setRenderTarget(null); } catch (e) { /* made on first use instead */ }
     }
     W.portal.setTexture((W.feedRT || this.portalRT).texture);
-    // the portal gun's opening (shoot()): made with the world and kept hidden, so its shaders are compiled and warmed with the rest
+    // the portal gun's openings (shoot() / shootDual()): made with the world and kept hidden, so their shaders are compiled and warmed with the rest
     if (this.opts.shots && !def.antechamber) {
-      const sp = W.shotPortal = new Portal({ shape: 'circle', radius: clamp(Math.min(W.portal.hx, W.portal.hy) * 0.85, 0.4, 9), color: '#6dff3b', glow: 1.15, style: 'vortex', seed: (seed % 9973) / 99.73 });
+      const sr = clamp(Math.min(W.portal.hx, W.portal.hy) * 0.85, 0.4, 9);
+      const sp = W.shotPortal = new Portal({ shape: 'circle', radius: sr, color: '#6dff3b', glow: 1.15, style: 'vortex', seed: (seed % 9973) / 99.73 });
       sp.place(W.exit); sp.group.visible = false; sp.setTexture(this.portalRT.texture); W.scene.add(sp.group);
+      const sp2 = W.shotPortal2 = new Portal({ shape: 'circle', radius: sr, color: '#ff4fd8', glow: 1.15, style: 'vortex', seed: ((seed + 373) % 9973) / 99.73 });
+      sp2.place(W.exit); sp2.group.visible = false; sp2.setTexture(this.portalRT2.texture); W.scene.add(sp2.group);
     }
     W.revealDist = W.portalSpec.revealDistance ?? Math.min(W.path.length * 0.5, 320);
     // portal.drawWithin (metres, optional): the exit is not drawn at all while more than this much of the route is left to
@@ -618,11 +637,11 @@ export class Engine {
   _clear() {
     const t = this._trash[0], t0 = performance.now(), W = t.W;
     if (t0 < t.at && this._trash.length < 2) return;
-    const ms = this._trash.length > 2 || this.opts.freeze ? 1e9 : this._trash.length > 1 ? 6 : 1.5;   // worlds crossed in a hurry are not allowed to pile up
+    const ms = this.opts.freeze ? 1e9 : this._trash.length > 2 ? 5 : this._trash.length > 1 ? 3 : 1.5;   // strictly time-sliced so rapid portal-hopping stays stutter-free
     if (!t.list) {
       this.extras.release(W);
       try { W.world.dispose?.(); } catch (e) { console.warn(e); }
-      W.portal?.dispose(); W.feedRT?.dispose();
+      W.portal?.dispose(); W.shotPortal?.dispose(); W.shotPortal2?.dispose(); W.feedRT?.dispose();
       if (W.depthMats) { for (const d of W.depthMats) d.dispose(); W.depthMats = null; }
       if (W.ctx) W.ctx.from = null;   // a world let go lets go of the world before it, or every world of a journey stays in memory through this chain
       t.list = []; W.scene.traverse((o) => { if (o.geometry || o.material || (o.isLight && o.shadow?.map)) t.list.push(o); });
@@ -650,7 +669,7 @@ export class Engine {
     this.extras.release(W);
     try { W.world.dispose?.(); } catch (e) { console.warn(e); }
     if (W.ctx) W.ctx.from = null;
-    W.portal?.dispose(); W.feedRT?.dispose();
+    W.portal?.dispose(); W.shotPortal?.dispose(); W.shotPortal2?.dispose(); W.feedRT?.dispose();
     if (W.depthMats) { for (const d of W.depthMats) d.dispose(); W.depthMats = null; }
     W.scene.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
@@ -775,8 +794,9 @@ export class Engine {
   // camera matrix in its own space) or portal.feedFov, by that one. The last 3 m are the engine's again, so every
   // crossing is the exact window. A world that has read ctx.portalView is told where the picture is in the buffer
   // (rect) and how to find a point of its own space in it (matrix).
-  _renderPortal(A, B, dt) {
-    const cam = this.camera, P = A.portal, rim = P.rim, G = P.group.matrixWorld, feed = A.feed;
+  _renderPortal(A, B, dt, custom) {
+    const cam = this.camera, P = custom ? custom.portal : A.portal, rim = P.rim, G = P.group.matrixWorld, feed = custom ? false : A.feed;
+    const exitInv = custom ? custom.exitInv : A.exitInv;
     let minX = 1, maxX = -1, minY = 1, maxY = -1, minDepth = Infinity, behind = false, fit = 0, cx = 0, cy = 0, rimIn = Infinity;
     for (let i = rim.length - 1; i >= 0; i--) {                 // the last rim point is the centre: it comes first
       const p = rim[i];
@@ -793,14 +813,15 @@ export class Engine {
         fit = Math.max(fit, dx > 0 ? dx / Math.max(1e-4, 1 - cx) : dx / Math.min(-1e-4, -1 - cx), dy > 0 ? dy / Math.max(1e-4, 1 - cy) : dy / Math.min(-1e-4, -1 - cy));
       }
     }
-    this.rimIn = rimIn;   // the rim point nearest the middle of the frame, in half-frames: under 1, a point of the rim is in the picture
+    if (!custom) this.rimIn = rimIn;   // the rim point nearest the middle of the frame, in half-frames: under 1, a point of the rim is in the picture
     if (behind) { if (minDepth < -P.boundR * 2 && !feed) return false; minX = minY = -1; maxX = maxY = 1; }
     if (!feed && (maxX < -1 || minX > 1 || maxY < -1 || minY > 1)) return false;
 
     const pc = this.portalCam, last = feed && A.path.length - A.dist < 3;
+    const span = Math.max(Math.min(maxX, 1) - Math.max(minX, -1), Math.min(maxY, 1) - Math.max(minY, -1));
     // full size from the next frame on (the world has this frame's texture already) once the opening is that large
-    if (feed && A.feedRT && !A.full) A.goFull = last || Math.max(Math.min(maxX, 1) - Math.max(minX, -1), Math.min(maxY, 1) - Math.max(minY, -1)) > A.feedScale * 2;
-    _M.multiplyMatrices(B.entry, A.exitInv);
+    if (feed && A.feedRT && !A.full) A.goFull = last || span > A.feedScale * 2;
+    _M.multiplyMatrices(B.entry, exitInv);
     const own = feed && !last ? A.world.portal : null, pose = own && own.feedPose && own.feedPose.isMatrix4 ? own.feedPose : null;
     const lens = this.opts.lens ?? A.portalSpec.lens ?? 1;
     let s = 1;
@@ -853,14 +874,22 @@ export class Engine {
     pc.near = pose ? B.cam.near : B.cam.nearThrough != null ? B.cam.nearThrough : Math.max(B.cam.near, minDepth * 0.96);
     pc.updateProjectionMatrix();
     P.setNextView(_C.premultiply(pc.projectionMatrix));
-    const V = A.view.used ? A.view : null;
-    if (V) V.matrix.multiplyMatrices(_C, A.exitInv);
-    this.lensNow = s;
+    const V = !custom && A.view.used ? A.view : null;
+    if (V) V.matrix.multiplyMatrices(_C, exitInv);
+    if (!custom) this.lensNow = s;
     B.time += dt;
     // (on a pause a world that has been updated once stands as it was last drawn: see frame())
     if (!(B._ran && this.settings.paused && !this.opts.freeze)) { B._ran = true; try { B.world.update?.(dt, B.time, pc, 0); } catch (e) { if (!B._err) { B._err = 1; console.error(e); } } }
     if (B.feed) B.portal.group.visible = B.world.portal.show !== false;
-    const rt = this._feedBuf(A); if (rt === A.feedRT) this._fitFeed(A);
+    // Adaptive resolution for non-feed portals: use half-res non-MSAA portalLowRT while the opening is small/distant
+    let rt;
+    if (custom) { rt = custom.rt; }
+    else if (feed) { rt = this._feedBuf(A); if (rt === A.feedRT) this._fitFeed(A); }
+    else {
+      const useLow = !behind && span < 0.72 && !A.view.used && !this.opts.freeze;
+      rt = useLow ? this.portalLowRT : this.portalRT;
+      if (P.viewMat.uniforms.tNext.value !== rt.texture) P.setTexture(rt.texture);
+    }
     const W = rt.width, H = rt.height, pad = 3;
     let x0 = 0, x1 = W, y0 = 0, y1 = H;
     if (!feed) {
@@ -902,7 +931,10 @@ export class Engine {
       this.frame(raw);
     }
     const ws = this._waiters; this._waiters = [];
-    for (const r of ws) setTimeout(() => { this._slice = performance.now(); r(); }, 0);
+    if (ws.length) {
+      if (this._wake) this._wake(ws);
+      else for (const r of ws) setTimeout(() => { this._slice = performance.now(); r(); }, 0);
+    }
   }
 
   // carried: the step of a frame in which the portal was crossed (below). The flight has been advanced and the journey's
@@ -941,7 +973,15 @@ export class Engine {
       if (this.throttle != null && !A.def.antechamber) { this._thr = (this._thr ?? 1) + (this.throttle - (this._thr ?? 1)) * (1 - Math.exp(-dt * 5)); target *= this._thr; }   // the viewer brakes or pushes (src/gun)
       this.speed += (target - this.speed) * (1 - Math.exp(-dt * (this.arrived < ARRIVE_SPEED && target > this.speed ? 0.45 + 0.95 * smoothstep(0, ARRIVE_SPEED, this.arrived) : 1.4)));
       A.dist += this.speed * dt;
-      if (B && A.dist >= L - 0.45) { this._swap(); return this.frame(raw, dt); }
+      if (B && A.dist >= L - 0.45) {
+        if (A.dual && A.dual.pick === 1 && this.after && this.after.ready) {
+          const tmp = this.next; this.next = this.after; this.after = tmp;
+          A.exit = A.dual.exitR; A.exitInv = A.dual.exitInvR;
+        } else if (A.dual) {
+          A.exit = A.dual.exitL; A.exitInv = A.dual.exitInvL;
+        }
+        this._swap(); return this.frame(raw, dt);
+      }
       if (!B && A.dist > L - 1) A.dist = L - 1;
     }
 
@@ -951,11 +991,32 @@ export class Engine {
     const calmTo = this.settings.camera === 'steady' || this.settings.calmOnly ? 1 : 0;   // a calm journey always flies with the steady camera
     this.calm = frozen ? calmTo : this.calm + clamp(calmTo - this.calm, -raw * 0.7, raw * 0.7);
     this._pose(A, A.dist, cam.position, _q);
+    if (A.dual) {
+      const dl = A.dual;
+      dl.pathL.posAtDist(clamp(A.dist, 0, dl.pathL.length), _a);
+      dl.pathR.posAtDist(clamp(A.dist, 0, dl.pathR.length), _d);
+      cam.position.lerpVectors(_a, _d, dl.mix);
+    }
     if (!this.camInit || frozen) { this.camQuat.copy(_q); this.camInit = true; }
     else { this.arrived += dt; if (this.steer && this.steer.own && this.look && !A.def.antechamber) this._ownView(A, dt); else { this._ownPath = null; this._turn(this.camQuat, _q, dt); } }
     cam.quaternion.copy(this.camQuat);
     // the viewer may look round (the portal gun, src/gun): a turn and a tilt of the head laid over the flight gaze
     if (this.look) { const lk = this.look, ly = lk.yaw + (lk.sy || 0) + (lk.gy || 0), lp = Math.max(-1.45, Math.min(1.45, lk.pitch + (lk.gp || 0))) + (lk.sp || 0); if (ly || lp) cam.quaternion.multiply(_lookQ.setFromEuler(_lookE.set(lp, ly, 0, 'YXZ'))); }   // (sy, sp: a shake laid over it, the gun's; gy, gp: the phone itself turned)
+    // Doppel-Portal live aim selection: whichever portal the player looks toward becomes the active target
+    if (A.dual && !frozen) {
+      const dl = A.dual;
+      if (remaining > A.portal.boundR * 1.4 && dl.worldR && dl.worldR.ready) {
+        _t0.set(0, 0, -1).applyQuaternion(cam.quaternion);
+        _a.subVectors(dl.posL, cam.position).normalize();
+        _d.subVectors(dl.posR, cam.position).normalize();
+        const dL = _t0.dot(_a), dR = _t0.dot(_d);
+        if (dR > dL + 0.012) dl.pick = 1;
+        else if (dL > dR + 0.012) dl.pick = 0;
+      }
+      dl.mix += (dl.pick - dl.mix) * (1 - Math.exp(-dt * 5.5));
+      A.exit = dl.pick === 1 ? dl.exitR : dl.exitL;
+      A.exitInv = dl.pick === 1 ? dl.exitInvR : dl.exitInvL;
+    }
     // STEERING (src/gun). The viewer flies where they look and may slip aside: an offset from the route, kept inside a tube
     // round it. Everything else still goes by the place on the route, so loading, the portal and the crossing are untouched.
     if (this.steer && !frozen && !A.def.antechamber) this._steer(A, dt, remaining);
@@ -967,22 +1028,23 @@ export class Engine {
     // the world's own grade, exposure and field of view give way to the next world's over this many metres (portal.blendDistance)
     // where either world's post is flat (no tone curve), a long blend mixes a tone curve in or out and shows as wrong colours
     // for the last fifth of the flight (dark inks go black): such a pair blends over the last 25 m unless the world says otherwise
-    const flatPair = A.post.flat > 0.5 || (B && B.post.flat > 0.5);
+    const Bpick = A.dual && A.dual.pick === 1 && A.dual.worldR?.ready ? A.dual.worldR : B;
+    const flatPair = A.post.flat > 0.5 || (Bpick && Bpick.post.flat > 0.5);
     const bd = A.portalSpec.blendDistance, blendDist = bd != null ? Math.max(1, +bd || 0) : Math.min(L * 0.22, flatPair ? 25 : 140);
-    const blendT = B ? 1 - smoothstep(0, blendDist, remaining) : 0;
+    const blendT = Bpick ? 1 - smoothstep(0, blendDist, remaining) : 0;
     if (frozen) { this.reveal = this.opts.forceReveal != null && B ? this.opts.forceReveal : revealT; this.blend = blendT; }
     else {
       const k = 1 - Math.exp(-dt * 2.2);
       this.reveal += (revealT - this.reveal) * k;
       // (flown fast, a short blend would pass in a few frames and the forced line below would land most of it in one: the blend is
       // also begun no later than 2.2 s before the portal at the speed flown, which the rate here can follow)
-      const blendTo = B ? Math.max(blendT, 1 - smoothstep(0, 2.2, remaining / Math.max(this.speed, 1))) : 0;
+      const blendTo = Bpick ? Math.max(blendT, 1 - smoothstep(0, 2.2, remaining / Math.max(this.speed, 1))) : 0;
       // (never faster than 0.8 a second, unless the portal is nearer than that allows: then just fast enough to be whole at the portal, so a hurry never ends in a jump of lens and colour)
-      this.blend += clamp(blendTo - this.blend, -dt * 0.8, dt * Math.max(0.8, B ? (1 - this.blend) / Math.max(remaining / Math.max(this.speed, 1), dt) : 0));
-      if (remaining < 3 && B) this.blend = Math.max(this.blend, blendT);
+      this.blend += clamp(blendTo - this.blend, -dt * 0.8, dt * Math.max(0.8, Bpick ? (1 - this.blend) / Math.max(remaining / Math.max(this.speed, 1), dt) : 0));
+      if (remaining < 3 && Bpick) this.blend = Math.max(this.blend, blendT);
     }
     if (A.feed && !A.portal.group.visible) this.reveal = revealT;   // nothing to ease while the opening is hidden
-    blendPost(A.post, B ? B.post : A.post, B ? this.blend : 0, this.postNow);
+    blendPost(A.post, Bpick ? Bpick.post : A.post, Bpick ? this.blend : 0, this.postNow);
     // how much of the glow laid over the opening the opening takes back (portal.js, wash()); _renderPortal turns it down as the
     // opening comes to fill the frame (see there)
     const dewash = B ? (this.opts.dewash ?? A.portalSpec.dewash ?? (A.feed ? 0 : 0.85)) : 0;
@@ -990,6 +1052,11 @@ export class Engine {
     if (B) {   // inside the opening the next world is shown at its own exposure and tint, within limits, not at this world's
       const n = this.postNow, g = B.post.exposure / Math.max(1e-3, n.exposure), lim = (x) => clamp(x, 0.45, 2.2);
       A.portal.setGain(lim(g * B.post.tint.r / Math.max(0.05, n.tint.r)), lim(g * B.post.tint.g / Math.max(0.05, n.tint.g)), lim(g * B.post.tint.b / Math.max(0.05, n.tint.b)));
+      if (A.dual && A.dual.worldR?.ready) {
+        const Br = A.dual.worldR, gr = Br.post.exposure / Math.max(1e-3, n.exposure);
+        A.dual.portalR.setDewash(this.post.bloomTexture, dewash);
+        A.dual.portalR.setGain(lim(gr * Br.post.tint.r / Math.max(0.05, n.tint.r)), lim(gr * Br.post.tint.g / Math.max(0.05, n.tint.g)), lim(gr * Br.post.tint.b / Math.max(0.05, n.tint.b)));
+      }
     }
     cam.fov = Math.min(150, fovFor(this.postNow.fov, cam.aspect) * (1 + (this.fovKick || 0))); cam.far = A.cam.far;   // fovKick: the gun widens the lens on the way into a shot portal
     // THE LENS'S NEAR PLANE NEVER REACHES THE OPENING. The worlds cross 0.45 m before the line's end; a world whose near distance
@@ -1030,10 +1097,19 @@ export class Engine {
     if (!(stand && A._ran)) { A._ran = true; try { A.world.update?.(dt, A.time, cam, uw); } catch (e) { if (!A._err) { A._err = 1; console.error(e); this.events.status({ error: A.def.id + ' update: ' + e.message }); } } }
     if (A.feed) A.portal.group.visible = remaining < 3 || A.world.portal.show !== false;   // the last metres are the crossing's
     else if (A.drawWithin != null) { A.portal.group.visible = remaining <= A.drawWithin; if (A.drawIn) A.portal.setGrow(0.04 + 0.96 * smoothstep(0, A.drawIn, A.drawWithin - remaining)); }
-    if (A.shot) { const sh = A.shot, k = (sh.t - sh.delay) / 0.6; sh.t += dt; A.portal.group.visible = k > 0;
-      if (k > 0) { const x = Math.min(k, 1) - 1; A.portal.setGrow((sh.size || 1) * (k >= 1 ? 1 : Math.max(0.03, 1 + 2.4 * x * x * x + 1.4 * x * x))); } }   // opens with a small overshoot
-    A.portal.setTime(this.time); A.portal.setReveal(this.reveal); A.portal.setNear?.(1 - smoothstep(4, 30, remaining));
-    this.extras.update(dt, A, B, cam, uw, remaining, this.speed, stand);
+    if (A.shot) {
+      const sh = A.shot, k = (sh.t - sh.delay) / 0.6; sh.t += dt; A.portal.group.visible = k > 0;
+      const gBase = k > 0 ? (sh.size || 1) * (k >= 1 ? 1 : Math.max(0.03, 1 + 2.4 * (Math.min(k, 1) - 1) ** 3 + 1.4 * (Math.min(k, 1) - 1) ** 2)) : 0;
+      if (k > 0) A.portal.setGrow(A.dual ? gBase * (A.dual.pick === 0 ? 1.07 : 0.9) : gBase);
+      if (A.dual) {
+        A.dual.portalR.group.visible = k > 0;
+        if (k > 0) A.dual.portalR.setGrow(gBase * (A.dual.pick === 1 ? 1.07 : 0.9));
+      }
+    }   // opens with a small overshoot
+    const nearF = 1 - smoothstep(4, 30, remaining);
+    A.portal.setTime(this.time); A.portal.setReveal(this.reveal); A.portal.setNear?.(nearF);
+    if (A.dual) { A.dual.portalR.setTime(this.time); A.dual.portalR.setReveal(this.reveal); A.dual.portalR.setNear?.(nearF); }
+    this.extras.update(dt, A, Bpick, cam, uw, remaining, this.speed, stand);
     this.style.update(dt, A, uw, frozen);
 
     this.renderer.info.reset();
@@ -1045,7 +1121,21 @@ export class Engine {
     const t1 = performance.now();
     let portalTris = 0, portalCalls = 0, drew = false;
     if (B && (A.feed || this.reveal > 0.002)) {
-      drew = this._renderPortal(A, B, dt);
+      if (A.dual) {
+        const dl = A.dual;
+        const rtL = dl.pick === 0 && remaining < 16 ? this.portalRT : this.portalLowRT;
+        if (dl.portalL.viewMat.uniforms.tNext.value !== rtL.texture) dl.portalL.setTexture(rtL.texture);
+        const drewL = this._renderPortal(A, dl.worldL, dt, { portal: dl.portalL, exitInv: dl.exitInvL, rt: rtL });
+        let drewR = false;
+        if (dl.worldR && dl.worldR.ready) {
+          const rtR = dl.pick === 1 && remaining < 16 ? this.portalRT : this.portalRT2;
+          if (dl.portalR.viewMat.uniforms.tNext.value !== rtR.texture) dl.portalR.setTexture(rtR.texture);
+          drewR = this._renderPortal(A, dl.worldR, dt, { portal: dl.portalR, exitInv: dl.exitInvR, rt: rtR });
+        }
+        drew = drewL || drewR;
+      } else {
+        drew = this._renderPortal(A, B, dt);
+      }
       // THE TAKE-BACK ENDS WHERE THE OPENING FILLS THE FRAME. What the opening takes back is this world's glow lying over it: the
       // rim's, a bright sky's beside it. Once no point of the rim is left in the frame there is none of that, only the glow of the
       // opening's own picture, and taking that back answers itself a frame late: a bright next world swung light and dark by
@@ -1205,6 +1295,7 @@ export class Engine {
     const path = core.makePath(push ? [P0, P0.clone().addScaledVector(aim, D * 0.2), P1.clone().addScaledVector(aim, -D * 0.38), P1]
       : [P0, P0.clone().addScaledVector(T0, D * 0.16).addScaledVector(dir, D * 0.06), P1.clone().addScaledVector(dir, -D * 0.38), P1], { samples: 64 });
     const u0 = was ? clamp(was.u0 + A.dist / was.L0, 0, 1) : clamp(A.dist / L, 0, 1), L0 = was ? was.L0 : L;
+    if (A.dual) { A.dual.portalR.group.visible = false; A.dual = null; }
     if (!was) { const old = A.portal; old.group.removeFromParent(); old.dispose(); A.portal = P; A.shotPortal = null; }
     if (color) P._shared.uColor.value.set(color);
     A.portalSpec = { shape: 'circle', radius: r, style: 'vortex', lens: 0.7 };
@@ -1219,9 +1310,59 @@ export class Engine {
     A.shot = { t: 0, delay, u0, L0, v: v0, push: !!push, size };
     return { point: P1, delay, dist: D, surface, radius: r, push: !!push, origin: push ? P0.clone().addScaledVector(dir, r * 3.2) : null };
   }
+  canShootDual() {
+    const A = this.cur;
+    return this.canShoot() && !!(this.next && this.next.ready && this.after && this.after.ready) && !!(A.shotPortal2 || A.dual?.portalR);
+  }
+  // Doppel-Portal (Multiversum-Gabelung): opens two portals side by side — Left = this.next, Right = this.after.
+  // Looking/steering toward either portal bends the flight smoothly into it and swaps cleanly on crossing.
+  shootDual(nx, ny, colorL = '#6dff3b', colorR = '#ff4fd8', power = 0.6) {
+    if (!this.canShootDual()) return null;
+    const A = this.cur, cam = this.camera, L = A.path.length, was = A.shot;
+    const dir = new THREE.Vector3(nx, ny, 0.5).unproject(cam).sub(cam.position).normalize();
+    if (this.look) { this.camQuat.copy(cam.quaternion); this.look.yaw = this.look.pitch = 0; if (this.look.absorbed) this.look.absorbed(); }
+    const v0 = was ? was.v : L / A.duration;
+    const PL = was ? A.portal : A.shotPortal;
+    const PR = A.dual ? A.dual.portalR : A.shotPortal2;
+    const size = 1 + 0.35 * clamp(power, 0, 1), r = PL.hx * size;
+    let D = clamp(Math.max(this.speed, v0) * 5.2, r * 5.5, r * 15);
+    const hit = this._shotHit(cam.position, dir, r * 1.5, D + r * 6);
+    if (hit && hit.dist < D) D = Math.max(r * 4.2, hit.dist - r * 0.8);
+    const P0 = cam.position.clone(), T0 = A.path.tangentAtDist(A.dist, new THREE.Vector3());
+    if (this.off) this.off.set(0, 0, 0);
+    const right = new THREE.Vector3().crossVectors(dir, Y);
+    if (right.lengthSq() < 1e-4) right.set(1, 0, 0); else right.normalize();
+    const sep = r * 1.65;
+    const Pmid = P0.clone().addScaledVector(dir, D);
+    const posL = Pmid.clone().addScaledVector(right, -sep);
+    const posR = Pmid.clone().addScaledVector(right, sep);
+    const dirL = posL.clone().sub(P0).normalize();
+    const dirR = posR.clone().sub(P0).normalize();
+    const pathL = core.makePath([P0, P0.clone().addScaledVector(T0, D * 0.18).addScaledVector(dir, D * 0.08), posL.clone().addScaledVector(dirL, -D * 0.36), posL], { samples: 64 });
+    const pathR = core.makePath([P0, P0.clone().addScaledVector(T0, D * 0.18).addScaledVector(dir, D * 0.08), posR.clone().addScaledVector(dirR, -D * 0.36), posR], { samples: 64 });
+    const pathMid = core.makePath([P0, P0.clone().addScaledVector(T0, D * 0.18).addScaledVector(dir, D * 0.08), Pmid.clone().addScaledVector(dir, -D * 0.36), Pmid], { samples: 64 });
+    const u0 = was ? clamp(was.u0 + A.dist / was.L0, 0, 1) : clamp(A.dist / L, 0, 1), L0 = was ? was.L0 : L;
+    if (!was) { const old = A.portal; old.group.removeFromParent(); old.dispose(); A.portal = PL; A.shotPortal = null; }
+    if (colorL) PL._shared.uColor.value.set(colorL);
+    if (colorR) PR._shared.uColor.value.set(colorR);
+    A.portalSpec = { shape: 'circle', radius: r, style: 'vortex', lens: 0.7 };
+    A.path = pathMid; A.dist = 0; A.duration = pathMid.length / (v0 * (1.15 + 0.4 * clamp(power, 0, 1))); A.pace = null; A.pois = [];
+    A.cam.ahead = clamp(pathMid.length * 0.35, r, 45);
+    const exitL = pathL.frameAt(1, undefined, true), exitInvL = exitL.clone().invert();
+    const exitR = pathR.frameAt(1, undefined, true), exitInvR = exitR.clone().invert();
+    A.exit = exitL; A.exitInv = exitInvL;
+    PL.place(exitL); PL.setGrow(0.03); PL.group.visible = false;
+    PR.place(exitR); PR.setGrow(0.03); PR.group.visible = false; PR.setTexture(this.portalRT2.texture);
+    A.feed = false; A.full = true; A.goFull = false; A.drawWithin = null; A.drawIn = 0; A.revealDist = 1e9;
+    this.reveal = 0; this.boost = 0;
+    const delay = clamp(D / 160, 0.12, 0.3);
+    A.shot = { t: 0, delay, u0, L0, v: v0, push: false, size, dual: true };
+    A.dual = { portalL: PL, portalR: PR, exitL, exitInvL, exitR, exitInvR, pathL, pathR, posL, posR, pick: 0, mix: 0, worldL: this.next, worldR: this.after, colorL, colorR };
+    return { point: Pmid, pointL: posL, pointR: posR, delay, dist: D, radius: r, push: false, dual: true, worldL: this.next.def, worldR: this.after.def };
+  }
   // the first solid thing along a ray, as a distance, or null. A few milliseconds at the most: what is not reached in time is flown through.
   _shotHit(origin, dir, near, far) {
-    const A = this.cur, rc = this._rc || (this._rc = new THREE.Raycaster()), hits = [], t0 = performance.now(), skip = [A.portal.group, A.shotPortal && A.shotPortal.group];
+    const A = this.cur, rc = this._rc || (this._rc = new THREE.Raycaster()), hits = [], t0 = performance.now(), skip = [A.portal.group, A.shotPortal && A.shotPortal.group, A.shotPortal2 && A.shotPortal2.group];
     rc.set(origin, dir); rc.near = near; rc.far = far; rc.camera = this.camera;
     let best = null, bestHit = null;
     const walk = (o) => {

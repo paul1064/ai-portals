@@ -66,9 +66,16 @@ export class Extras {
     const ok = COMPANIONS.filter((d) => compatible(d, W.media));
     if (set && set !== 'auto') { const d = COMPANIONS.find((r) => r.id === set); return d && (this.e.opts.freeze || compatible(d, W.media)) ? d : null; }
     if (!ok.length) return null;
+    // If the player has a 2D creature team saved from ?pkm=1, bring their creature along automatically!
+    const pkmDef = ok.find((d) => d.id === 'pkm-creature');
+    if (pkmDef && !this.e.opts.freeze) {
+      let hasSave = false;
+      try { const raw = localStorage.getItem('portals.pkm.save'); hasSave = !!(raw && raw.includes('"team"')); } catch (e) {}
+      if (hasSave) return pkmDef;
+    }
     const prev = ok.find((d) => d.id === prevId);
     if (prev && rng.chance(0.5)) return prev;
-    if (!rng.chance(Math.min(0.4, 0.08 * ok.length))) return null;
+    if (!rng.chance(Math.min(0.45, 0.12 * ok.length))) return null;
     const other = ok.filter((d) => d.id !== prevId);
     return rng.pick(other.length ? other : ok);
   }

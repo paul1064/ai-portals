@@ -66,16 +66,29 @@ export function fovFor(fov, aspect) {
 // faster: when it does not (a 30 Hz screen, a battery saver, a slow processor), the resolution goes back up and
 // is left alone for a while. A machine still slow at the coarsest resolution of its level moves down a level.
 export class Governor {
-  constructor() { this.ft = []; this.fps = 0; this.reset(-1e9); }
-  reset(now) { this.ft.length = 0; this.futile = 0; this.slow = 0; this.naps = 0; this.sleepUntil = 0; this.pending = 0; this.before = 0; this.lastRaise = -1e9; this.raiseWait = 0; this.noRaiseUntil = 0; this.lastChange = now; }
+  constructor() { this.ft = []; this.fast = []; this.fps = 0; this.reset(-1e9); }
+  reset(now) { this.ft.length = 0; this.fast.length = 0; this.futile = 0; this.slow = 0; this.naps = 0; this.sleepUntil = 0; this.pending = 0; this.before = 0; this.lastRaise = -1e9; this.raiseWait = 0; this.noRaiseUntil = 0; this.lastChange = now; }
   // raw: seconds the last frame took; now: milliseconds; s: { pr, minPR, maxPR, canDown }
   tick(raw, now, s) {
     if (raw > 0.25) return null;                          // a hitch while a world is being built is not the frame rate
-    const ft = this.ft; ft.push(raw); if (ft.length < 90) return null;
+    const ft = this.ft, fast = this.fast; ft.push(raw); fast.push(raw);
+    const set = (pr) => { this.lastChange = now; return { pr: Math.min(s.maxPR, Math.max(s.minPR, pr)) }; };
+    // Fast-drop check: react within ~24 frames (~0.4-0.6s) when frame rate tanks below 38 FPS
+    if (fast.length >= 24 && ft.length < 90) {
+      fast.sort((a, b) => a - b); let favg = 0; for (let i = 0; i < 21; i++) favg += fast[i]; favg /= 21; fast.length = 0;
+      if (this.fps === 0) this.fps = 1 / favg;
+      if (favg > 1 / 38 && now - this.lastChange >= 1200 && now >= this.sleepUntil && s.pr > s.minPR + 0.01) {
+        ft.length = 0;
+        if (now - this.lastRaise < 15000) { this.raiseWait = Math.min(this.raiseWait ? this.raiseWait * 2 : 30000, 600000); this.noRaiseUntil = now + this.raiseWait; this.lastRaise = -1e9; }
+        if (!this.futile) this.before = s.pr; this.pending = favg; this.slow = 0;
+        return set(s.pr * 0.85);
+      }
+    }
+    if (ft.length < 90) return null;
+    fast.length = 0;
     ft.sort((a, b) => a - b); let avg = 0; for (let i = 0; i < 81; i++) avg += ft[i]; avg /= 81; ft.length = 0;   // the slowest tenth are hitches
     this.fps = 1 / avg;
     if (now - this.lastChange < 2500 || now < this.sleepUntil) return null;
-    const set = (pr) => { this.lastChange = now; return { pr: Math.min(s.maxPR, Math.max(s.minPR, pr)) }; };
     if (this.pending) {
       this.futile = avg < this.pending * 0.93 ? 0 : this.futile + 1; this.pending = 0;
       if (this.futile >= 2) {

@@ -4,6 +4,7 @@ export const RIDES = [
   { id: "magic-carpet", name: "Magic Carpet", media: ["air","open","interior","tiny"], near: 0.8, load: () => import('./rides/magic-carpet.js') },
 ];
 export const COMPANIONS = [
+  { id: "pkm-creature", name: "2D-Kreatur (Begleiter)", load: () => import('./companions/pkm-companion.js') },
   { id: "the-drift", name: "The Drift", load: () => import('./companions/the-drift.js') },
   { id: "wandering-lantern", name: "The Wandering Lantern", load: () => import('./companions/wandering-lantern.js') },
 ];
