@@ -480,13 +480,13 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
   const hexA = (c, a) => { const k = new THREE.Color(c); return `rgba(${Math.round(k.r * 255)},${Math.round(k.g * 255)},${Math.round(k.b * 255)},${a})`; };
   const blur = (px) => (engine.mobile ? 0 : px);   // a glow round every letter is dear on a phone's 2D canvas
   function drawDisplay(now) {
-    const m = MODES[mode], A = engine.cur, n = engine.next, ante = !A || A.def.antechamber, ready = !!(n && n.ready);
+    const m = MODES[mode], A = engine.cur, n = engine.next, af = engine.after, ante = !A || A.def.antechamber, ready = !!(n && n.ready);
     const noteOn = now < noteUntil, blink = Math.floor(now / 320) % 2;
     const dl = A && A.dual ? A.dual : null;
     const pkm = engine.extras.comp && engine.extras.comp.def.id === 'pkm-creature' ? engine.extras.comp.inst.creature : null;
-    const status = noteOn ? note : ante ? 'KALIBRIERE' : dl ? 'DOPPEL-PORTAL' : lockedMode(m) ? 'GESPERRT' : over >= maxPower() ? (up.charge >= 3 ? '\u00DCBERLADEN' : 'VOLL') : over > 0 ? 'LADE AUF' : charge < 1 ? 'LADE' : !ready ? 'SUCHE ZIEL' : 'BEREIT';
+    const status = noteOn ? note : ante ? 'KALIBRIERE' : dl ? 'DOPPEL-PORTAL' : lockedMode(m) ? 'GESPERRT' : over >= 0.14 ? 'DOPPEL BEREIT' : over > 0 ? 'LADE AUF' : charge < 1 ? 'LADE' : !ready ? 'SUCHE ZIEL' : 'BEREIT';
     const code = n && n.def && !ante ? dimCode(n.def.id) : '··-···', name = ready && n.def ? String(n.def.name || '').toUpperCase() : '';
-    const dlSig = dl ? dl.pick + ':' + (dl.worldL?.def?.name || '') + ':' + (dl.worldR?.def?.name || '') : '';
+    const dlSig = dl ? dl.pick + ':' + (n?.def?.name || '') + ':' + (af?.def?.name || '') + ':' + (af?.ready ? 1 : 0) : '';
     const pkmSig = pkm ? pkm.name + ':' + (pkm.level || 5) : '';
     const bars = engine.mobile ? Math.round(charge * 4) * 3 : Math.round(charge * 12), sig = [mode, status, code, name, bars, dlSig, pkmSig, status === 'SUCHE ZIEL' || status === 'KALIBRIERE' ? blink : 0].join('|');
     if (sig === dispKey) return; dispKey = sig;
@@ -494,14 +494,14 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
       hud.replaceChildren();
       if (dl) {
         const b = document.createElement('b'); b.textContent = 'DOPPEL-PORTAL (SCHAUEN ZUM W\u00C4HLEN)';
-        const lName = String(dl.worldL?.def?.name || 'LINKS').toUpperCase().slice(0, 22);
-        const rName = String(dl.worldR?.def?.name || 'RECHTS').toUpperCase().slice(0, 22);
+        const lName = String(n?.def?.name || 'LINKS').toUpperCase().slice(0, 22);
+        const rBase = String(af?.def?.name || 'RECHTS').toUpperCase().slice(0, 20) + (af && !af.ready ? ' \u2026' : '');
         const rowL = document.createElement(dl.pick === 0 ? 'b' : 'i'); rowL.textContent = (dl.pick === 0 ? '\u25C0 ' : '  ') + lName;
-        const rowR = document.createElement(dl.pick === 1 ? 'b' : 'i'); rowR.textContent = rName + (dl.pick === 1 ? ' \u25B6' : '  ');
+        const rowR = document.createElement(dl.pick === 1 ? 'b' : 'i'); rowR.textContent = rBase + (dl.pick === 1 ? ' \u25B6' : '  ');
         rowR.style.color = dl.pick === 1 ? '#ff8be8' : '';
         hud.append(b, document.createElement('br'), rowL, document.createTextNode('  \u00B7  '), rowR);
       } else {
-        const b = document.createElement('b'); b.textContent = m.name; const i = document.createElement('i'); i.textContent = status + (ante ? '' : ' \u00B7 ' + code);
+        const b = document.createElement('b'); b.textContent = m.name; const i = document.createElement('i'); i.textContent = status + (ante ? '' : ' \u00B7 ' + code + (ready ? ' \u00B7 [R: DOPPEL]' : ''));
         hud.append(b, document.createElement('br'), i); if (name) { const n2 = document.createElement('i'); n2.textContent = name.length > 34 ? name.slice(0, 32).trimEnd() + '\u2026' : name; hud.append(document.createElement('br'), n2); }
       }
       if (pkm && !ante) {
@@ -526,7 +526,7 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
     g.shadowBlur = blur(8); for (let i = 0; i < 12; i++) { g.fillStyle = i < bars ? c : hexA(c, 0.16); g.fillRect(24 + i * 39, 300, 32, 18); }
     g.shadowBlur = blur(0); g.fillStyle = 'rgba(0,0,0,.26)'; for (let y = 0; y < H; y += 4) g.fillRect(0, y, W, 1.5);
     dTex.needsUpdate = true;
-    lamps[0].emissive.set(status === 'BEREIT' ? 0x39ff6a : 0x000000); lamps[1].emissive.set(status === 'LADE' || status === 'SUCHE ZIEL' || status === 'KALIBRIERE' ? 0xffb000 : 0x000000); lamps[2].emissive.set(noteOn ? 0xff3020 : 0x000000);
+    lamps[0].emissive.set(status === 'BEREIT' || status === 'DOPPEL BEREIT' ? 0x39ff6a : 0x000000); lamps[1].emissive.set(status === 'LADE' || status === 'SUCHE ZIEL' || status === 'KALIBRIERE' ? 0xffb000 : 0x000000); lamps[2].emissive.set(noteOn ? 0xff3020 : 0x000000);
   }
 
   // ---------- firing ----------
@@ -548,9 +548,9 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
     if (charge < 1) { dry(); return; }
     if (push && cells < 1) { say('KEIN KERN', 1400); dry(); if (!cellTip) { cellTip = true; toast('Der Push braucht einen Energiekern: flieg in die goldenen Kerne neben der Route', 4600); } return; }
     const nx = (cx / window.innerWidth) * 2 - 1, ny = -(cy / window.innerHeight) * 2 + 1;
-    const wantDual = !push && (forceDual || power >= 0.45) && engine.canShootDual();
+    const wantDual = !push && (forceDual || power >= 0.14) && engine.canShootDual();
     const res = wantDual
-      ? engine.shootDual(nx, ny, MODES[mode].color, '#ff4fd8', Math.max(power, 0.5))
+      ? engine.shootDual(nx, ny, MODES[mode].color, '#ff4fd8', Math.max(power, 0.4))
       : engine.shoot(nx, ny, MODES[mode].color, !!push, push ? 0 : power);
     if (res && push) setCells(cells - 1);
     if (!res) { say('ZU NAH', 1200); dry(); return; }
@@ -573,6 +573,7 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
   view.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse') { touchOn(); keyLook = false; fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: performance.now(), moved: false }); try { view.setPointerCapture(e.pointerId); } catch (err) {} return; }
     if (e.button === 2) { fire(window.innerWidth / 2, window.innerHeight / 2, true); return; }   // (with a mouse the sight is the middle of the picture, taken or not)
+    if (e.button === 1) { e.preventDefault(); fire(window.innerWidth / 2, window.innerHeight / 2, false, 0.5, true); return; }   // middle-click: instant Doppel-Portal
     if (e.button !== 0) return;
     if (locked) { mHold = performance.now(); return; }
     if (canLock && !blocked()) { try { const p = view.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (err) { /* the click fires instead */ } }
@@ -787,7 +788,7 @@ export function setupGun({ engine, hearts, toast, soundOn, flash: FLASH = true }
     const A = engine.cur, live = !!A && !A.def.antechamber && !blocked();
     if (locked && blocked()) { try { document.exitPointerLock(); } catch (e) {} }
     raise += ((live ? 1 : 0) - raise) * (1 - Math.exp(-dt * (live ? 3.2 : 7)));
-    if (live && !firstUp && raise > 0.5) { firstUp = true; toast(document.body.classList.contains('gun-touch') ? 'Tippen: Portal (halten l\u00E4dt auf) · PUSH: wegschleudern · Wischen oder NEIGEN: umschauen' : 'Linksklick: Portal (halten oder X halten l\u00E4dt auf) · Rechtsklick: Push · W/S: schneller/langsamer · Shift: Hyperboost · Mausrad: Ziel', 6000); }
+    if (live && !firstUp && raise > 0.5) { firstUp = true; toast(document.body.classList.contains('gun-touch') ? 'Tippen: Portal (halten: Doppel-Portal) · PUSH: wegschleudern · Wischen/NEIGEN: umschauen' : 'Klick: Portal · Halten oder R: Doppel-Portal · Rechtsklick: Push · W/S/Shift: Tempo · Mausrad: Ziel', 6500); }
     hud.classList.toggle('on', live && raise > 0.6);
     cross.classList.toggle('on', live && (hover || locked || now - tapAt < 500) && raise > 0.6); pad.classList.toggle('on', live); cross.classList.toggle('cold', charge < 1 || !(engine.next && engine.next.ready)); chip.classList.toggle('on', live && raise > 0.6);
     if (lostAt) return;

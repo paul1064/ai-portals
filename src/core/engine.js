@@ -42,7 +42,7 @@ const ARRIVE_SPEED = 4;
 // the cruise of the world being left (frame(), THE DOORWAY); the eased arrival above applies only while the flight is speeding up:
 // one that arrives faster than the new world's pace comes down at the usual rate, so it does not rush through a slow world's opening.
 const DOOR_FLOOR = 0.15;
-const URGENT = 14;   // ms of a frame a world's load may take when it is wanted soon and the picture must still move (_budget)
+const URGENT = 7;    // ms of a frame a world's load may take when it is wanted soon and the picture must still move (_budget)
 
 
 // A world may return pace(u): how fast to travel at u (0 to 1 along its path) compared with its average, so it can
@@ -194,7 +194,7 @@ export class Engine {
   // kit: a list of dear steps the kit left for this build (the sky's bake, see makeSky): one of them runs straight
   // after each real hand-back, at the start of a fresh slice, so none of them rides on the back of the world's own work.
   _yield(kit) {
-    const A = this.cur, ms = A && A.def.antechamber ? this._anteMs() : Math.min(6, this._budget());
+    const A = this.cur, ms = A && A.def.antechamber ? this._anteMs() : Math.min(3.5, this._budget());
     if (performance.now() - this._slice < ms) return Promise.resolve();
     const p = new Promise((r) => this._waiters.push(r));
     // (a step may answer false: its shader is still being compiled by the browser; it stays first in the list)
@@ -349,8 +349,11 @@ export class Engine {
     // draws it smoothly the load goes in pieces (_anteMs); where frames come slower than ten a second there is no
     // smoothness to keep, and the load's graphics work is done at once.
     if (A.def.antechamber) return this._gap > 100 ? 1e9 : this._anteMs();
-    // A world being got ready ahead (_lookAhead) is wanted by nobody yet: the one behind the portal is ready. Gently.
-    if (this.after && !this.after.ready && this.next && this.next.ready) return 4;
+    // A world being got ready ahead (_lookAhead) is wanted by nobody yet unless Doppel-Portal is open: throttle gently during active portal draws.
+    if (this.after && !this.after.ready && this.next && this.next.ready) {
+      if (A.dual) return 7;
+      return A.shot || this.reveal > 0.08 ? 1.2 : 5;
+    }
     const remaining = A.path.length - A.dist, secs = (remaining - 45) / Math.max(1, this.speed);
     // WITH THE GUN THE PORTAL IS ALWAYS NEAR: a shot's route is a few seconds long, so "about to need the world" was true for
     // the whole of it, and a world still loading then had everything it needs from the graphics card done in one piece: the
@@ -540,14 +543,15 @@ export class Engine {
     finally { gl.deleteSync(s); }
   }
   _warmDraw(scene, cam, batch) {
-    const r = this.renderer, keep = [], shown = [];
+    const r = this.renderer, keep = [], shown = [], prevShadow = r.shadowMap.autoUpdate;
+    r.shadowMap.autoUpdate = false;   // _shadowPrograms already compiled depth shaders; skip 2048/4096 shadow FBO passes per 16x16 batch
     for (const o of batch) {
       keep.push(o.layers.mask, o.frustumCulled); o.layers.enable(31); o.frustumCulled = false;
       for (let p = o; p; p = p.parent) if (p.visible === false) { p.visible = true; shown.push(p); }   // things a world keeps hidden until their moment
     }
     r.setRenderTarget(this._warmRT);
     try { r.render(scene, cam); } catch (e) { console.warn('warm', e); }
-    r.setRenderTarget(null);
+    finally { r.setRenderTarget(null); r.shadowMap.autoUpdate = prevShadow; }
     batch.forEach((o, k) => { o.layers.mask = keep[k * 2]; o.frustumCulled = keep[k * 2 + 1]; });
     for (const p of shown) p.visible = false;
   }
@@ -579,16 +583,11 @@ export class Engine {
       .catch((e) => { console.error('world failed', def.id, e); this.events.status({ error: def.id + ': ' + e.message }); if (this.tourDef === def) this.tourDef = null; this.seriesFailed.add(def.id); if (this.next === slot) { this.next = null; if (!this.opts.freeze) setTimeout(() => this._queueNext(), 200); } });
   }
   // THE WORLD AFTER THE NEXT, GOT READY AHEAD (with the gun, on a desktop; ?ahead=0 flies without, ?ahead=1 asks for it on a
-  // phone). A shot portal is reached within seconds, and the world behind the one after it used to be begun only 1.2 s after
-  // the crossing: someone who shot again at once met the next portal before its world was there. So as soon as the world
-  // behind the portal is ready, the one after it is chosen and loaded too (this.after), a little per frame, entered from the
-  // waiting world as that one is from the world on screen; at the crossing it becomes the next world, ready or still loading.
-  // It is chosen as it would have been after the crossing: the picker, a tour, a series and the gun's dial are asked with the
-  // waiting world standing in for the world on screen. Three worlds are then held at once, which is why a phone goes without.
-  _lookAhead() {
+  // phone, and shootDual() forces it on demand). Also begins in the antechamber once world 1 is ready so world 1 has two worlds ready early.
+  _lookAhead(force = false) {
     const A = this.cur, B = this.next, o = this.opts;
-    if (!(o.ahead ?? (o.shots && !this.mobile)) || o.single || o.freeze || this.lost || this.after) return;
-    if (!A || A.def.antechamber || !B || !B.ready) return;
+    if (!(force || (o.ahead ?? (o.shots && !this.mobile))) || o.single || o.freeze || this.lost || this.after) return;
+    if (!A || !B || !B.ready) return;
     let def = null;
     this.cur = B; this.count++;
     try {
@@ -777,7 +776,7 @@ export class Engine {
     this._trash.push({ W: A, at: performance.now() + 700 });
     this.events.world(B, this.count);
     this.perf.mark('swap', performance.now() - ts);
-    if (!this.opts.single) setTimeout(() => { if (!this.next) this._queueNext(); else this._lookAhead(); }, 1200);   // (the gun's dial may have asked for a world meanwhile)
+    if (!this.opts.single) setTimeout(() => { if (!this.next) this._queueNext(); else this._lookAhead(); }, 250);   // (the gun's dial may have asked for a world meanwhile)
   }
 
   // Renders the next world into the portal texture. Returns false when the portal is off screen.
@@ -948,22 +947,24 @@ export class Engine {
     const dt = cross ? carried : frozen ? (this.opts.stepDt ?? 0) : (this.settings.paused ? 0 : Math.min(raw, this.opts.maxDt || 0.05) * (this.timeScale ?? 1));
     if (!cross) this.time += dt;
     const L = A.path.length, B = this.next && this.next.ready ? this.next : null;
+    const WR = A.dual && this.after && this.after.ready ? this.after : null;
 
     if (!frozen && !cross) {
       let target = (L / A.duration) * this.settings.speed * (this.boost ? (this.gentle ? 2 : 5) : 1);   // hurrying to the portal is gentler on a gentle flight
       if (A.pace) target *= A.pace(A.dist / L);
       const remaining = L - A.dist;
+      const Bdest = A.dual && A.dual.pick === 1 ? WR : B;
       // The antechamber's portal is where a visit waits for its first world, and the wait has to look meant: while that world is
       // not ready the drift slows as the square of the way left to a point 14 m short of the portal, so it never halts and
       // never arrives; from the moment the world is ready it goes in at its own pace (about 8 s in all if the world was ready by 2.5 s).
       if (A.def.antechamber) { if (!B) { const g = clamp((remaining - 14) / 30, 0, 1); target *= g * g; } }
-      else if (!B) { target *= smoothstep(1, 45, remaining); if (remaining < 30) this.perf.wait(dt * 1000); }
+      else if (!Bdest) { target *= smoothstep(1, A.dual ? 22 : 45, remaining); if (remaining < 30) this.perf.wait(dt * 1000); }
       else {
         // THE DOORWAY: a portal into a slower world is entered slowly. Over the last stretch (from 2.5 s of this world's cruise before
         // the portal to 0.4 s before it; the speed follows the asked pace about 0.7 s behind, hence the 0.4) the pace falls
         // smoothly toward the next world's own opening pace, never under DOOR_FLOOR of this world's cruise, so a fast world
         // does not throw the flight into a small room at many times that room's pace. Into a faster world nothing changes here.
-        const vA = (L / A.duration) * this.settings.speed, door = Math.max((B.path.length / B.duration) * this.settings.speed * (B.pace ? B.pace(0) : 1), DOOR_FLOOR * vA);
+        const vA = (L / A.duration) * this.settings.speed, door = Math.max((Bdest.path.length / Bdest.duration) * this.settings.speed * (Bdest.pace ? Bdest.pace(0) : 1), DOOR_FLOOR * vA);
         if (door < target) target = door + (target - door) * smoothstep(vA * 0.4, vA * 2.5, remaining);
         // A CROSSING WAITS FOR ITS BLEND: the lens and colour of the two worlds meet at 0.8 a second at the most (below), and the
         // portal is not reached before they have met. It only binds where the next world was ready late, close to the portal.
@@ -973,16 +974,16 @@ export class Engine {
       if (this.throttle != null && !A.def.antechamber) { this._thr = (this._thr ?? 1) + (this.throttle - (this._thr ?? 1)) * (1 - Math.exp(-dt * 5)); target *= this._thr; }   // the viewer brakes or pushes (src/gun)
       this.speed += (target - this.speed) * (1 - Math.exp(-dt * (this.arrived < ARRIVE_SPEED && target > this.speed ? 0.45 + 0.95 * smoothstep(0, ARRIVE_SPEED, this.arrived) : 1.4)));
       A.dist += this.speed * dt;
-      if (B && A.dist >= L - 0.45) {
-        if (A.dual && A.dual.pick === 1 && this.after && this.after.ready) {
-          const tmp = this.next; this.next = this.after; this.after = tmp;
+      if (Bdest && A.dist >= L - 0.45) {
+        if (A.dual && A.dual.pick === 1 && WR) {
+          const tmp = this.next; this.next = WR; this.after = tmp;
           A.exit = A.dual.exitR; A.exitInv = A.dual.exitInvR;
         } else if (A.dual) {
           A.exit = A.dual.exitL; A.exitInv = A.dual.exitInvL;
         }
         this._swap(); return this.frame(raw, dt);
       }
-      if (!B && A.dist > L - 1) A.dist = L - 1;
+      if (!Bdest && A.dist > L - 1) A.dist = L - 1;
     }
 
     const cam = this.camera, u = clamp(A.dist / L, 0, 1), remaining = L - A.dist;
@@ -1002,16 +1003,16 @@ export class Engine {
     cam.quaternion.copy(this.camQuat);
     // the viewer may look round (the portal gun, src/gun): a turn and a tilt of the head laid over the flight gaze
     if (this.look) { const lk = this.look, ly = lk.yaw + (lk.sy || 0) + (lk.gy || 0), lp = Math.max(-1.45, Math.min(1.45, lk.pitch + (lk.gp || 0))) + (lk.sp || 0); if (ly || lp) cam.quaternion.multiply(_lookQ.setFromEuler(_lookE.set(lp, ly, 0, 'YXZ'))); }   // (sy, sp: a shake laid over it, the gun's; gy, gp: the phone itself turned)
-    // Doppel-Portal live aim selection: whichever portal the player looks toward becomes the active target
+    // Doppel-Portal live aim selection: whichever portal the player looks toward becomes the active target immediately
     if (A.dual && !frozen) {
       const dl = A.dual;
-      if (remaining > A.portal.boundR * 1.4 && dl.worldR && dl.worldR.ready) {
+      if (remaining > A.portal.boundR * 1.3) {
         _t0.set(0, 0, -1).applyQuaternion(cam.quaternion);
         _a.subVectors(dl.posL, cam.position).normalize();
         _d.subVectors(dl.posR, cam.position).normalize();
         const dL = _t0.dot(_a), dR = _t0.dot(_d);
-        if (dR > dL + 0.012) dl.pick = 1;
-        else if (dL > dR + 0.012) dl.pick = 0;
+        if (dR > dL + 0.01) dl.pick = 1;
+        else if (dL > dR + 0.01) dl.pick = 0;
       }
       dl.mix += (dl.pick - dl.mix) * (1 - Math.exp(-dt * 5.5));
       A.exit = dl.pick === 1 ? dl.exitR : dl.exitL;
@@ -1028,7 +1029,7 @@ export class Engine {
     // the world's own grade, exposure and field of view give way to the next world's over this many metres (portal.blendDistance)
     // where either world's post is flat (no tone curve), a long blend mixes a tone curve in or out and shows as wrong colours
     // for the last fifth of the flight (dark inks go black): such a pair blends over the last 25 m unless the world says otherwise
-    const Bpick = A.dual && A.dual.pick === 1 && A.dual.worldR?.ready ? A.dual.worldR : B;
+    const Bpick = A.dual && A.dual.pick === 1 ? WR : B;
     const flatPair = A.post.flat > 0.5 || (Bpick && Bpick.post.flat > 0.5);
     const bd = A.portalSpec.blendDistance, blendDist = bd != null ? Math.max(1, +bd || 0) : Math.min(L * 0.22, flatPair ? 25 : 140);
     const blendT = Bpick ? 1 - smoothstep(0, blendDist, remaining) : 0;
@@ -1052,10 +1053,10 @@ export class Engine {
     if (B) {   // inside the opening the next world is shown at its own exposure and tint, within limits, not at this world's
       const n = this.postNow, g = B.post.exposure / Math.max(1e-3, n.exposure), lim = (x) => clamp(x, 0.45, 2.2);
       A.portal.setGain(lim(g * B.post.tint.r / Math.max(0.05, n.tint.r)), lim(g * B.post.tint.g / Math.max(0.05, n.tint.g)), lim(g * B.post.tint.b / Math.max(0.05, n.tint.b)));
-      if (A.dual && A.dual.worldR?.ready) {
-        const Br = A.dual.worldR, gr = Br.post.exposure / Math.max(1e-3, n.exposure);
+      if (A.dual && WR) {
+        const gr = WR.post.exposure / Math.max(1e-3, n.exposure);
         A.dual.portalR.setDewash(this.post.bloomTexture, dewash);
-        A.dual.portalR.setGain(lim(gr * Br.post.tint.r / Math.max(0.05, n.tint.r)), lim(gr * Br.post.tint.g / Math.max(0.05, n.tint.g)), lim(gr * Br.post.tint.b / Math.max(0.05, n.tint.b)));
+        A.dual.portalR.setGain(lim(gr * WR.post.tint.r / Math.max(0.05, n.tint.r)), lim(gr * WR.post.tint.g / Math.max(0.05, n.tint.g)), lim(gr * WR.post.tint.b / Math.max(0.05, n.tint.b)));
       }
     }
     cam.fov = Math.min(150, fovFor(this.postNow.fov, cam.aspect) * (1 + (this.fovKick || 0))); cam.far = A.cam.far;   // fovKick: the gun widens the lens on the way into a shot portal
@@ -1100,15 +1101,15 @@ export class Engine {
     if (A.shot) {
       const sh = A.shot, k = (sh.t - sh.delay) / 0.6; sh.t += dt; A.portal.group.visible = k > 0;
       const gBase = k > 0 ? (sh.size || 1) * (k >= 1 ? 1 : Math.max(0.03, 1 + 2.4 * (Math.min(k, 1) - 1) ** 3 + 1.4 * (Math.min(k, 1) - 1) ** 2)) : 0;
-      if (k > 0) A.portal.setGrow(A.dual ? gBase * (A.dual.pick === 0 ? 1.07 : 0.9) : gBase);
+      if (k > 0) A.portal.setGrow(A.dual ? gBase * (A.dual.pick === 0 ? 1.08 : 0.88) : gBase);
       if (A.dual) {
         A.dual.portalR.group.visible = k > 0;
-        if (k > 0) A.dual.portalR.setGrow(gBase * (A.dual.pick === 1 ? 1.07 : 0.9));
+        if (k > 0) A.dual.portalR.setGrow(gBase * (A.dual.pick === 1 ? 1.08 : 0.88));
       }
     }   // opens with a small overshoot
     const nearF = 1 - smoothstep(4, 30, remaining);
     A.portal.setTime(this.time); A.portal.setReveal(this.reveal); A.portal.setNear?.(nearF);
-    if (A.dual) { A.dual.portalR.setTime(this.time); A.dual.portalR.setReveal(this.reveal); A.dual.portalR.setNear?.(nearF); }
+    if (A.dual) { A.dual.portalR.setTime(this.time); A.dual.portalR.setReveal(WR ? this.reveal : 0); A.dual.portalR.setNear?.(nearF); }
     this.extras.update(dt, A, Bpick, cam, uw, remaining, this.speed, stand);
     this.style.update(dt, A, uw, frozen);
 
@@ -1122,15 +1123,15 @@ export class Engine {
     let portalTris = 0, portalCalls = 0, drew = false;
     if (B && (A.feed || this.reveal > 0.002)) {
       if (A.dual) {
-        const dl = A.dual;
+        const dl = A.dual, odd = (this.perf.frames & 1) === 0;
         const rtL = dl.pick === 0 && remaining < 16 ? this.portalRT : this.portalLowRT;
         if (dl.portalL.viewMat.uniforms.tNext.value !== rtL.texture) dl.portalL.setTexture(rtL.texture);
-        const drewL = this._renderPortal(A, dl.worldL, dt, { portal: dl.portalL, exitInv: dl.exitInvL, rt: rtL });
+        const drewL = (dl.pick === 0 || odd || !B.drawn) ? this._renderPortal(A, B, dt, { portal: dl.portalL, exitInv: dl.exitInvL, rt: rtL }) : true;
         let drewR = false;
-        if (dl.worldR && dl.worldR.ready) {
+        if (WR) {
           const rtR = dl.pick === 1 && remaining < 16 ? this.portalRT : this.portalRT2;
           if (dl.portalR.viewMat.uniforms.tNext.value !== rtR.texture) dl.portalR.setTexture(rtR.texture);
-          drewR = this._renderPortal(A, dl.worldR, dt, { portal: dl.portalR, exitInv: dl.exitInvR, rt: rtR });
+          drewR = (dl.pick === 1 || !odd || !WR.drawn) ? this._renderPortal(A, WR, dt, { portal: dl.portalR, exitInv: dl.exitInvR, rt: rtR }) : true;
         }
         drew = drewL || drewR;
       } else {
@@ -1312,12 +1313,14 @@ export class Engine {
   }
   canShootDual() {
     const A = this.cur;
-    return this.canShoot() && !!(this.next && this.next.ready && this.after && this.after.ready) && !!(A.shotPortal2 || A.dual?.portalR);
+    return this.canShoot() && !!(this.next && this.next.ready) && !!(A.shotPortal2 || A.dual?.portalR);
   }
   // Doppel-Portal (Multiversum-Gabelung): opens two portals side by side — Left = this.next, Right = this.after.
   // Looking/steering toward either portal bends the flight smoothly into it and swaps cleanly on crossing.
   shootDual(nx, ny, colorL = '#6dff3b', colorR = '#ff4fd8', power = 0.6) {
     if (!this.canShootDual()) return null;
+    if (!this.after) this._lookAhead(true);
+    if (!this.after) return this.shoot(nx, ny, colorL, false, power);
     const A = this.cur, cam = this.camera, L = A.path.length, was = A.shot;
     const dir = new THREE.Vector3(nx, ny, 0.5).unproject(cam).sub(cam.position).normalize();
     if (this.look) { this.camQuat.copy(cam.quaternion); this.look.yaw = this.look.pitch = 0; if (this.look.absorbed) this.look.absorbed(); }
@@ -1357,7 +1360,7 @@ export class Engine {
     this.reveal = 0; this.boost = 0;
     const delay = clamp(D / 160, 0.12, 0.3);
     A.shot = { t: 0, delay, u0, L0, v: v0, push: false, size, dual: true };
-    A.dual = { portalL: PL, portalR: PR, exitL, exitInvL, exitR, exitInvR, pathL, pathR, posL, posR, pick: 0, mix: 0, worldL: this.next, worldR: this.after, colorL, colorR };
+    A.dual = { portalL: PL, portalR: PR, exitL, exitInvL, exitR, exitInvR, pathL, pathR, posL, posR, pick: 0, mix: 0, colorL, colorR };
     return { point: Pmid, pointL: posL, pointR: posR, delay, dist: D, radius: r, push: false, dual: true, worldL: this.next.def, worldR: this.after.def };
   }
   // the first solid thing along a ray, as a distance, or null. A few milliseconds at the most: what is not reached in time is flown through.

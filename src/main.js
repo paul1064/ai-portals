@@ -460,7 +460,7 @@ async function boot() {
     else if (e.key === 'v' || e.key === 'V') clip();
     else if (e.key === 'o' || e.key === 'O') more();
     else if ((!fly && (e.key === 'c' || e.key === 'C')) || e.key === 'g' || e.key === 'G') setCamera(engine.settings.camera === 'steady' ? 'sweeping' : 'steady', true);
-    else if (e.key === 'r' || e.key === 'R') report();
+    else if ((!fly || e.shiftKey) && (e.key === 'r' || e.key === 'R')) report();
     else if (fly ? e.key === 'n' || e.key === 'N' : e.code === 'ArrowRight') engine.skip();
     else if (!fly && (e.key === 'd' || e.key === 'D')) { const d = $('debug'); d.style.display = d.style.display === 'block' ? 'none' : 'block'; }
   });

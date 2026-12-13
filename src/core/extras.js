@@ -63,13 +63,21 @@ export class Extras {
   }
   _chooseCompanion(W, prevId) {
     const set = this.e.settings.companion, rng = W.xrng;
-    if (set === 'off' || W.world.companion === 'none') return null;
+    if (set === 'off' || W.def.antechamber) return null;
     const ok = COMPANIONS.filter((d) => compatible(d, W.media));
-    if (set && set !== 'auto') { const d = COMPANIONS.find((r) => r.id === set); return d && (this.e.opts.freeze || compatible(d, W.media)) ? d : null; }
+    if (set && set !== 'auto') {
+      if (set !== 'pkm-creature' && W.world.companion === 'none' && !this.e.opts.freeze) return null;
+      const d = COMPANIONS.find((r) => r.id === set);
+      return d && (this.e.opts.freeze || compatible(d, W.media)) ? d : null;
+    }
     if (!ok.length) return null;
-    // If the player has a 2D creature team saved from ?pkm=1, bring their creature along automatically!
+    // Bring the 3D voxel 2D-creature wingman along automatically when a ?pkm=1 save exists or in Portal Gun flight
+    // (hovers close beside the camera, so it fits cleanly even in worlds that disabled 15m-ahead lanterns).
     const pkmDef = ok.find((d) => d.id === 'pkm-creature');
-    if (pkmDef && !this.e.opts.freeze && hasPkmSave()) return pkmDef;
+    if (pkmDef && !this.e.opts.freeze) {
+      if (hasPkmSave() || (this.e.opts.shots && (this.e.count <= 2 || rng.chance(0.82)))) return pkmDef;
+    }
+    if (W.world.companion === 'none') return null;
     const prev = ok.find((d) => d.id === prevId);
     if (prev && rng.chance(0.5)) return prev;
     if (!rng.chance(Math.min(0.45, 0.12 * ok.length))) return null;

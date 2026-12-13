@@ -223,15 +223,26 @@ test('Perf stall recorder and version.json fingerprints are clean and synchroniz
     assert.equal(actual, hash, `stale fingerprint in version.json for ${rel}: run npm run stamp`);
   }
 
-  // Static architecture guard checks on engine.js, post.js, and portal-gun.js
+  // Static architecture guard checks on index.html, main.js, engine.js, post.js, extras.js, and portal-gun.js
+  const htmlSrc = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.ok(htmlSrc.includes("im.type = 'importmap'"), 'index.html must inject versioned importmap before module load');
+
+  const mainSrc = fs.readFileSync(path.join(root, 'src/main.js'), 'utf8');
+  assert.ok(mainSrc.includes('(!fly || e.shiftKey)'), 'main.js must reserve plain R key for Doppel-Portal when gun is active');
+
   const engineSrc = fs.readFileSync(path.join(root, 'src/core/engine.js'), 'utf8');
   assert.ok(engineSrc.includes('shootDual(') && engineSrc.includes('canShootDual('));
   assert.ok(engineSrc.includes('this.portalLowRT') && engineSrc.includes('this.portalRT2'));
+  assert.ok(engineSrc.includes('r.shadowMap.autoUpdate = false;'), '_warmDraw must freeze shadowMap.autoUpdate');
 
   const postSrc = fs.readFileSync(path.join(root, 'src/core/post.js'), 'utf8');
   assert.ok(postSrc.includes('vec4 raw = textureLod(tDiffuse, vUv, 0.);'));
   assert.ok(postSrc.includes('this.bloom.enabled = this.hasFloat && p.bloomStrength > 0.001;'));
 
+  const extrasSrc = fs.readFileSync(path.join(root, 'src/core/extras.js'), 'utf8');
+  assert.ok(extrasSrc.includes('this.e.count <= 2 || rng.chance(0.82)'), 'pkm-creature must spawn reliably from World 1');
+
   const gunSrc = fs.readFileSync(path.join(root, 'src/gun/portal-gun.js'), 'utf8');
   assert.ok(gunSrc.includes('const INLINE = engine.opts.gunInline != null ? !!engine.opts.gunInline : true;'));
+  assert.ok(gunSrc.includes('power >= 0.14'), 'charged shot threshold for Doppel-Portal must be reachable below base maxPower 0.40');
 });

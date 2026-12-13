@@ -157,77 +157,88 @@ export default {
     group.add(sparks);
 
     const side = ctx.rng.chance(0.5) ? 1 : -1;
-    const P = new THREE.Vector3(), P2 = new THREE.Vector3(), Tn = new THREE.Vector3(), Rt = new THREE.Vector3();
-    const camF = new THREE.Vector3(), lat = new THREE.Vector3(), lookPos = new THREE.Vector3();
-    const Q = new THREE.Quaternion(), Qspin = new THREE.Quaternion(), M = new THREE.Matrix4();
+    const P = new THREE.Vector3(), curPos = new THREE.Vector3(), portalPos = new THREE.Vector3();
+    const camF = new THREE.Vector3(), camR = new THREE.Vector3(), camU = new THREE.Vector3(), lookPos = new THREE.Vector3();
+    const Q = new THREE.Quaternion(), Qspin = new THREE.Quaternion(), M = new THREE.Matrix4(), E = new THREE.Euler();
+    let snap = true;
 
     return {
       object: group,
       creature: { id: sp.id, name: sp.name, kind: K.name, color: K.main, level: picked.level, fromSave: picked.fromSave },
       update(dt, time, s) {
         if (!s.path) return;
-        const shrink = s.world?.media?.includes('tiny') ? 0.5 : 1;
-        const g = 1 - sstep(12, 55, s.remaining);
-        const lead = mix(6.5, 2.2, g) * shrink;
+        const media = s.world?.media || [];
+        const shrink = media.includes('tiny') ? 0.55 : media.includes('interior') ? 0.78 : 1;
+        const g = 1 - sstep(10, 38, s.remaining);
+        const lead = mix(4.1, 2.1, g) * shrink;
         const left = Math.max(0, s.remaining - lead);
 
-        s.ahead(lead, P);
-        s.ahead(lead + 1.5, P2);
-        Tn.subVectors(P2, P);
-        if (Tn.lengthSq() < 1e-6) Tn.set(0, 0, -1); else Tn.normalize();
-        Rt.crossVectors(Tn, Y);
-        if (Rt.lengthSq() < 1e-6) Rt.set(1, 0, 0); else Rt.normalize();
-
-        // Playful hovering arc off to the side of the camera view, gathering into the portal at the end
-        const swayX = side * mix(1.9, 0.25, g) * shrink + Math.sin(time * 1.15) * 0.45 * (1 - g) * shrink;
-        const bobY = mix(0.55, 0.0, g) * shrink + Math.sin(time * 2.7) * 0.24 * shrink;
-        P.addScaledVector(Rt, swayX).addScaledVector(Y, bobY);
-
-        // Keep out of the viewer's face and never dead-center blocking the crosshair
         const cam = s.camera;
         if (cam) {
           cam.getWorldDirection(camF);
-          lat.subVectors(P, cam.position);
-          const dist = lat.length();
-          const minDist = 3.4 * shrink;
-          if (dist < minDist && dist > 1e-3) P.addScaledVector(lat, (minDist - dist) / dist);
+          camR.crossVectors(camF, Y);
+          if (camR.lengthSq() < 1e-6) camR.set(1, 0, 0); else camR.normalize();
+          camU.crossVectors(camR, camF).normalize();
+
+          // Wingman position ~17 deg off crosshair so it stays clearly in frame wherever the player looks/steers
+          const swayX = (side * 1.28 + Math.sin(time * 1.2) * 0.26) * shrink;
+          const bobY = (0.14 + Math.sin(time * 2.7) * 0.2) * shrink;
+          P.copy(cam.position)
+            .addScaledVector(camF, 4.1 * shrink)
+            .addScaledVector(camR, swayX)
+            .addScaledVector(camU, bobY);
+
+          if (g > 0.001) {
+            s.ahead(2.2 * shrink, portalPos);
+            P.lerp(portalPos, g * 0.85);
+          }
+        } else {
+          s.ahead(lead, P);
+          P.y += 0.35 * shrink + Math.sin(time * 2.7) * 0.2 * shrink;
         }
 
-        const enterT = sstep(0, 0.85, s.entered);
-        const exitT = sstep(-0.2, 1.4, left);
-        const scale = Math.max(1e-4, 1.35 * shrink * s.presence * enterT * exitT * (1 + 0.18 * g));
+        if (snap || s.entered < 0.08 || curPos.distanceToSquared(P) > 900) {
+          curPos.copy(P);
+          snap = false;
+        } else {
+          curPos.lerp(P, 1 - Math.exp(-Math.max(dt, 0.016) * 8.5));
+        }
 
-        body.position.copy(P);
+        const enterT = sstep(0, 0.65, s.entered);
+        const exitT = sstep(-0.2, 1.3, left);
+        const scale = Math.max(1e-4, 1.48 * shrink * s.presence * enterT * exitT * (1 + 0.16 * g));
+
+        body.position.copy(curPos);
         body.scale.setScalar(scale);
 
-        // Face slightly toward the flight direction + occasional friendly glance toward the viewer
+        // Face partly toward the viewer and partly ahead along the gaze so the 3D voxel face & eyes are clearly readable
         if (cam) {
-          lookPos.copy(P).addScaledVector(Tn, 6).lerp(cam.position, 0.35 + 0.15 * Math.sin(time * 0.9));
-          M.lookAt(lookPos, P, Y);
+          lookPos.copy(curPos).addScaledVector(camF, 4).lerp(cam.position, 0.58 + 0.14 * Math.sin(time * 0.95));
+          M.lookAt(lookPos, curPos, Y);
           Q.setFromRotationMatrix(M);
         } else {
           Q.identity();
         }
-        // Happy spin when entering a new world or diving into a portal
-        const enterSpin = (1 - sstep(0, 1.4, s.entered)) * TAU;
+        const enterSpin = (1 - sstep(0, 1.2, s.entered)) * TAU;
         const turnBank = Math.max(-0.35, Math.min(0.35, -(s.turn || 0) * 0.55));
-        Qspin.setFromEuler(new THREE.Euler(Math.sin(time * 2.7) * 0.09, enterSpin + Math.sin(time * 1.4) * 0.16, turnBank));
+        E.set(Math.sin(time * 2.7) * 0.09, enterSpin + Math.sin(time * 1.4) * 0.18, turnBank);
+        Qspin.setFromEuler(E);
         body.quaternion.copy(Q).multiply(Qspin);
 
-        // Emissive pulse near portals or right after arrival
+        // Vibrant self-lit glow so the creature stands out in both bright and dark worlds
         const flare = Math.max(1 - sstep(0, 2.0, s.entered), g);
-        voxelMat.emissiveIntensity = 0.14 + 0.32 * flare;
+        voxelMat.emissiveIntensity = 0.26 + 0.36 * flare;
 
         const U = sparkMat.uniforms;
         U.uTime.value = time;
-        U.uPos.value.copy(P);
-        U.uWind.value.copy(Tn).multiplyScalar(-1);
-        U.uBoost.value = 1 + 1.4 * flare;
+        U.uPos.value.copy(curPos);
+        if (cam) U.uWind.value.copy(camF).multiplyScalar(-1);
+        U.uBoost.value = 1.15 + 1.4 * flare;
         U.uScale.value = scale;
 
         group.visible = s.presence > 0.01 && scale > 0.005;
       },
-      onSwap() { /* stays seamlessly with the viewer across portals */ },
+      onSwap() { snap = true; },
     };
   },
 };

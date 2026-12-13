@@ -36,9 +36,6 @@
 <link rel="apple-touch-icon" href="./icons/icon-180.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='%23081020' stroke='%239fd0ff' stroke-width='3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./src/ui/ui.css">
-<script type="importmap">
-{ "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }
-</script>
 </head>
 <body>
 <canvas id="view"></canvas>
@@ -84,24 +81,37 @@
   <button id="sh-clip" role="menuitem" title="Record ten seconds of the flight as a video, without sound (V)">Record a 10 s clip</button>
 </div>
 <div id="debug"></div>
-<script type="module">
-// Before the page's own script: has anything changed since this visitor was last here? version.json (tools/stamp.mjs) is
-// asked for uncached and holds a fingerprint of each script; the ones that differ from last time are fetched afresh,
-// past the browser's kept copies, so an update is whole from the first visit after it and not a mix of old and new.
-try {
-  const r = await fetch('./version.json', { cache: 'no-store' });
-  if (r.ok) {
-    const now = (await r.json()).files || {}, KEY = 'portals.files';
-    let was = null; try { was = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
-    // (nothing remembered: the scripts that have changed since the first release, in case this browser kept them from before this check existed)
-    const hot = /^src\/(main\.js|extras\.js|gun\/|core\/|ui\/|companions\/|pkm\/)/;
-    const stale = Object.keys(now).filter((f) => (was ? was[f] !== now[f] : hot.test(f)));
-    if (stale.length) await Promise.race([Promise.all(stale.map((f) => fetch('./' + f, { cache: 'reload' }).then((x) => x.arrayBuffer()).catch(() => {}))), new Promise((done) => setTimeout(done, 8000))]);
-    try { localStorage.setItem(KEY, JSON.stringify(now)); } catch (e) {}
-  }
-} catch (e) { /* offline or no version file: the page starts as it always did */ }
-// ?pkm=1: Portals in 2D, a small game of its own (src/pkm/game.js); nothing of the flight is loaded then
-if (new URLSearchParams(location.search).get('pkm') === '1') import('./src/pkm/game.js'); else import('./src/main.js');
+<script>
+// Classic script (runs BEFORE any ES module loads, so a dynamic <script type="importmap"> is accepted by the browser):
+// fetches version.json uncached and maps every tracked src/* module to its exact ?v=<hash> URL, guaranteeing zero stale ES module cache.
+(async () => {
+  const imports = { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/" };
+  let build = '';
+  try {
+    const r = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (r.ok) {
+      const data = await r.json(), files = data.files || {};
+      build = data.build || '';
+      for (const [f, h] of Object.entries(files)) {
+        if (f.endsWith('.js')) imports['./' + f] = './' + f + '?v=' + h;
+        else if (f === 'src/ui/ui.css') {
+          const lnk = document.querySelector('link[href^="./src/ui/ui.css"]');
+          if (lnk) lnk.href = './src/ui/ui.css?v=' + h;
+        }
+      }
+    }
+  } catch (e) { /* offline or no version file: bare imports still resolve normally */ }
+  const im = document.createElement('script');
+  im.type = 'importmap';
+  im.textContent = JSON.stringify({ imports });
+  document.head.appendChild(im);
+  const isPkm = new URLSearchParams(location.search).get('pkm') === '1';
+  const entry = './src/' + (isPkm ? 'pkm/game.js' : 'main.js');
+  const mod = document.createElement('script');
+  mod.type = 'module';
+  mod.src = imports[entry] || (build ? entry + '?v=' + build : entry);
+  document.body.appendChild(mod);
+})();
 </script>
 <script nomodule>document.getElementById('veil-sub').textContent = 'this browser is too old to show the worlds';</script>
 </body>
